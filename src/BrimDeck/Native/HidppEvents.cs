@@ -30,7 +30,7 @@ internal sealed class HidppEvents(Action<string, byte[]> received) : IDisposable
             if (!same) { _wanted = groups; _dirty = true; }
             if (_thread is null)
             {
-                _thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "BrimDeck HID++ events" };
+                _thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "NotchDeck HID++ events" };
                 _thread.Start();
             }
         }

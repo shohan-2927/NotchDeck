@@ -29,7 +29,7 @@ public sealed class TrayIcon : IDisposable
         var hwnd = new WindowInteropHelper(owner).Handle;
         _source = HwndSource.FromHwnd(hwnd); _source.AddHook(Hook);
         _data = new NOTIFYICONDATA { Size = Marshal.SizeOf<NOTIFYICONDATA>(), Window = hwnd, Id = 1, Flags = 1 | 2 | 4, CallbackMessage = Callback,
-            Icon = LoadTrayIcon(out _ownsIcon), Tip = "BrimDeck", Info = "", InfoTitle = "" };
+            Icon = LoadTrayIcon(out _ownsIcon), Tip = Brand.Name, Info = "", InfoTitle = "" };
         _retry.Tick += (_, _) => Add();
         Add();
     }

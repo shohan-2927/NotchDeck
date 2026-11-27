@@ -38,7 +38,7 @@ internal static class MonitorLog
     {
         lock (Gate)
         {
-            var log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BrimDeck", "monitor.log");
+            var log = Path.Combine(Brand.DataFolder, "monitor.log");
             Directory.CreateDirectory(Path.GetDirectoryName(log)!);
             if (File.Exists(log) && new FileInfo(log).Length > Limit) File.Delete(log);
             File.AppendAllText(log, $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}] {ApplicationVersion.Current}{Environment.NewLine}{line}{Environment.NewLine}{Environment.NewLine}");

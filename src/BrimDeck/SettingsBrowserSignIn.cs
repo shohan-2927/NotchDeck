@@ -19,8 +19,8 @@ public sealed partial class SettingsWindow
     {
         var id = entry.QuotaSource;
         string name = ProviderCatalog.Name(id), host = new Uri(WorkBuddyUsage.For(id).Origin).Host;
-        string help = Loc.T($"在默认浏览器中打开 {name} 官网，登录并授权后，BrimDeck 获得自己的登录凭据，用它读取积分余额。凭据加密保存在本机，只发往 {host}。不读取 {name} 桌面版的登录。",
-            $"Opens the {name} website in the default browser. After you sign in and allow access, BrimDeck gets a sign-in of its own and reads the credits with it. The sign-in is stored encrypted on this PC and sent only to {host}. The {name} desktop app's sign-in is not read.");
+        string help = Loc.T($"在默认浏览器中打开 {name} 官网，登录并授权后，NotchDeck 获得自己的登录凭据，用它读取积分余额。凭据加密保存在本机，只发往 {host}。不读取 {name} 桌面版的登录。",
+            $"Opens the {name} website in the default browser. After you sign in and allow access, NotchDeck gets a sign-in of its own and reads the credits with it. The sign-in is stored encrypted on this PC and sent only to {host}. The {name} desktop app's sign-in is not read.");
         return BrowserSignInDetails(entry, "workbuddy", help, () => _app.Usage.WorkBuddyConnected(id), _app.Usage.ConnectWorkBuddyAsync, _app.Usage.DisconnectWorkBuddy,
             ex => ex is WorkBuddyUsage.RejectedException, Loc.T("10 分钟内没有完成登录，请重试。", "The sign-in was not finished within 10 minutes. Try again."));
     }

@@ -101,8 +101,8 @@ internal sealed class NeteaseSource : IMediaPlayerConnection
 {
     internal const int ControlPort = 21631;
     // A failed connection leaves BrimDeck reading only what plays, but the player keeps the port it was started with.
-    internal static string PortStillOpen => Loc.T("BrimDeck 已改为只读取播放信息。网易云如果仍在运行，它的调试端口仍然开着；以普通方式重新启动网易云即可关闭。",
-        " BrimDeck now only reads what is playing. If NetEase Cloud Music is still running, its debugging port is still open; start NetEase Cloud Music again the normal way to close it.");
+    internal static string PortStillOpen => Loc.T("NotchDeck 已改为只读取播放信息。网易云如果仍在运行，它的调试端口仍然开着；以普通方式重新启动网易云即可关闭。",
+        " NotchDeck now only reads what is playing. If NetEase Cloud Music is still running, its debugging port is still open; start NetEase Cloud Music again the normal way to close it.");
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _refresh = new(1, 1);
     private readonly SemaphoreSlim _wake = new(0, 1);

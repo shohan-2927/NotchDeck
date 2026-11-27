@@ -13,7 +13,7 @@ namespace BrimDeck;
 // the settings window and anything not on a panel; a panel's code asks its own look.
 internal static class PanelTheme
 {
-    public static string Folder { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BrimDeck", "themes");
+    public static string Folder { get; } = Path.Combine(Brand.DataFolder, "themes");
     // Every look's Generation is drawn from this one count, so a cache keyed on a generation never mistakes one look for another.
     // Declared before Main, which takes the first.
     private static int _generations;

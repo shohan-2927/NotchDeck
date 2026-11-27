@@ -160,7 +160,7 @@ public sealed partial class SettingsWindow
         {
             if (Keyboard.FocusedElement is not UIElement focused) focused = handle;
             (UIElementAutomationPeer.FromElement(focused) ?? UIElementAutomationPeer.CreatePeerForElement(focused))?.RaiseNotificationEvent(
-                AutomationNotificationKind.ActionCompleted, AutomationNotificationProcessing.ImportantMostRecent, text, "BrimDeck.Reorder");
+                AutomationNotificationKind.ActionCompleted, AutomationNotificationProcessing.ImportantMostRecent, text, "NotchDeck.Reorder");
         }
         bool listening = false;
         handle.Loaded += (_, _) =>

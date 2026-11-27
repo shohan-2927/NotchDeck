@@ -1,3 +1,5 @@
+> **NotchDeck**：这是 [MoFeng2223 的 BrimDeck](https://github.com/MoFeng2223/BrimDeck) 的分支，增加了取代 Windows 任务栏的刘海任务栏，以及任务栏和面板的液态玻璃样式。下载：[最新版本](https://github.com/shohan-2927/NotchDeck/releases/latest)。修改者：Shohan，与 BrimDeck 一样使用 Apache License 2.0。以下为 BrimDeck 原版说明。
+
 <div align="center">
 
 <a href="README.md"><img src="https://img.shields.io/badge/English-3A3A3C?style=for-the-badge" alt="English"></a>

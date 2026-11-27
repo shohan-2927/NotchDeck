@@ -47,6 +47,16 @@
 #ifndef Compression
   #define Compression "lzma2/max"
 #endif
+; Who publishes it and where it lives; a fork's installer (installer/NotchDeck.iss) gives its own.
+#ifndef Publisher
+  #define Publisher "MoFeng2223"
+#endif
+#ifndef ProjectURL
+  #define ProjectURL "https://github.com/MoFeng2223/BrimDeck"
+#endif
+#ifndef Copyright
+  #define Copyright "Copyright (C) MoFeng2223"
+#endif
 #define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\{" + AppId + "}_is1"
 ; Written beside the installer an in-app update downloaded when the update fails; the restarted app then says so.
 ; Must match PortableUpdate.FailureFile.
@@ -57,11 +67,11 @@ AppId={{{#AppId}}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=MoFeng2223
-AppPublisherURL=https://github.com/MoFeng2223/BrimDeck
-AppSupportURL=https://github.com/MoFeng2223/BrimDeck/issues
-AppUpdatesURL=https://github.com/MoFeng2223/BrimDeck/releases
-AppCopyright=Copyright (C) MoFeng2223
+AppPublisher={#Publisher}
+AppPublisherURL={#ProjectURL}
+AppSupportURL={#ProjectURL}/issues
+AppUpdatesURL={#ProjectURL}/releases
+AppCopyright={#Copyright}
 VersionInfoVersion={#FileVersion}
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#MainExe}

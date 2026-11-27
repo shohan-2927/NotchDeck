@@ -28,7 +28,7 @@ internal sealed class CorsairReader(Action<string, DeviceBattery> received) : ID
             _wanted = collections; _stopped = false;
             if (_thread is null)
             {
-                _thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "BrimDeck Corsair batteries" };
+                _thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "NotchDeck Corsair batteries" };
                 _thread.Start();
             }
         }

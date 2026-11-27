@@ -94,7 +94,7 @@ internal sealed class NotchTaskbar : Window
         _app = app;
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; AllowsTransparency = true;
         Background = Brushes.Transparent; ShowInTaskbar = false; Topmost = true; ShowActivated = false;
-        Title = "BrimDeck Taskbar";
+        Title = "NotchDeck Taskbar";
         UseLayoutRounding = true;
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
@@ -249,7 +249,7 @@ internal sealed class NotchTaskbar : Window
         ApplyLook();
         _trayHost = new TrayHost(Dispatcher);
         _trayHost.Changed += RefreshTray;
-        _callback = RegisterWindowMessage("BrimDeck.NotchTaskbar");
+        _callback = RegisterWindowMessage("NotchDeck.NotchTaskbar");
         // Windows reserves the rectangle given with ABM_SETPOS (the bar's body), not the window, which is taller by the swell.
         HwndSource.FromHwnd(_handle)?.AddHook(AppBarHook);
         Register();

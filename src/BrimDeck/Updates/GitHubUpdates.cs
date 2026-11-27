@@ -7,9 +7,9 @@ namespace BrimDeck.Updates;
 
 internal static class GitHubUpdates
 {
-    public const string RepositoryUrl = "https://github.com/MoFeng2223/BrimDeck";
-    // Must match AppId in installer/BrimDeck.iss. Inno Setup registers the uninstall entry as "<AppId>_is1".
-    public const string InstallerAppId = "{9D9AD6ED-CF62-4527-A587-6DBE94A74B9E}";
+    public const string RepositoryUrl = Brand.Repository;
+    // Must match the AppId the installer is built with (scripts/Publish-NotchDeck.ps1). Inno Setup registers the uninstall entry as "<AppId>_is1".
+    public const string InstallerAppId = Brand.InstallerAppId;
     public static string BuildVersion => ApplicationVersion.Current;
     private static readonly HttpClient Http = CreateClient();
 
@@ -47,7 +47,7 @@ internal static class GitHubUpdates
     private static HttpClient CreateClient()
     {
         var client = new HttpClient();
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("BrimDeck/" + BuildVersion);
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("NotchDeck/" + BuildVersion);
         return client;
     }
 }

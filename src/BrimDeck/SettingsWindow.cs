@@ -29,7 +29,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
     private readonly TextBlock _status = new() { Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
     private ScrollViewer _scroll = null!;
     private static string[] _pages => [Loc.T("常规", "General"), Loc.T("收起外观", "Collapsed view"), Loc.T("展开外观", "Expanded view"),
-        Loc.T("配额与统计", "Quotas and usage"), Loc.T("模型价格", "Model prices"), Loc.T("样式", "Style"), Loc.T("播放器", "Players"), Loc.T("关于 BrimDeck", "About BrimDeck"), Loc.T("面板主题", "Panel theme"), Loc.T("显示与读数", "Display and readings"), Loc.T("增强传感器", "Enhanced sensors"), Loc.T("快捷键", "Shortcuts"), Loc.T("显示与设备", "Display and devices"),
+        Loc.T("配额与统计", "Quotas and usage"), Loc.T("模型价格", "Model prices"), Loc.T("样式", "Style"), Loc.T("播放器", "Players"), Loc.T("关于 NotchDeck", "About NotchDeck"), Loc.T("面板主题", "Panel theme"), Loc.T("显示与读数", "Display and readings"), Loc.T("增强传感器", "Enhanced sensors"), Loc.T("快捷键", "Shortcuts"), Loc.T("显示与设备", "Display and devices"),
         Loc.T("剪贴板", "Clipboard"), Loc.T("文件中转", "File transfer"), Loc.T("快捷操作", "Quick actions"), Loc.T("显示器与配置", "Displays and profiles"), Loc.T("页面布局", "Page layout"), Loc.T("剪贴板同步", "Clipboard sync"), Loc.T("任务栏", "Taskbar")];
     // The order of the pages in the navigation; the theme page (ThemePage) and the shortcuts (HotkeysPage) are listed with the
     // basic pages, and the system monitor's page (MonitorSettingsPage) has its own group after music, then the clipboard's
@@ -160,7 +160,7 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         EndAppDrag(false, false);
         _keptOffset = _scroll?.VerticalOffset ?? 0;
         // A language change rebuilds the window the same way.
-        Title = Loc.T("BrimDeck 设置", "BrimDeck Settings");
+        Title = Loc.T("NotchDeck 设置", "NotchDeck Settings");
         _palette = new(SettingsPalette.IsDark(S.Theme)); _palette.Apply(Resources);
         Background = UI.Brush(Surface); Foreground = UI.Brush(TextPrimary); FontFamily = SettingsFont(UiFontRole.Panel);
         // Detach reused panels before rebuilding the window's theme-specific surfaces.
@@ -222,13 +222,13 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             Background = new LinearGradientBrush((Color)ColorConverter.ConvertFromString(TextTertiary), Colors.Transparent, 0) });
         return brand;
     }
-    // The product name on one line: a heavier "Brim" followed by a light "Deck".
+    // The product name on one line: a heavier "Notch" followed by a light "Deck".
     private TextBlock Wordmark(double size)
     {
         var name = new TextBlock { FontFamily = SettingsFont(UiFontRole.Text), FontSize = size, Foreground = UI.Brush(TextPrimary) };
-        name.Inlines.Add(new Run("Brim") { FontWeight = FontWeights.SemiBold });
+        name.Inlines.Add(new Run("Notch") { FontWeight = FontWeights.SemiBold });
         name.Inlines.Add(new Run("Deck") { FontWeight = FontWeights.Light, Foreground = UI.Brush(_palette.Dark ? "#C5C5CB" : "#565661") });
-        AutomationProperties.SetName(name, "BrimDeck"); return name;
+        AutomationProperties.SetName(name, Core.Brand.Name); return name;
     }
     private TextBlock TextLine(string text, double size = 13, string color = "#F1F1F4", FontWeight? weight = null)
     {
@@ -403,12 +403,12 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             { SaveStatus(Loc.T("无法设置自启动：", "Could not change the startup setting: ")+ex.Message,true); ShowPage(0); }
         }),
             Toggle(Loc.T("显示托盘图标", "Show tray icon"), S.ShowTrayIcon, value => Change(s => s.ShowTrayIcon = value),
-                help: Loc.T("关闭后，再次打开 BrimDeck 即可显示隐藏的面板并打开设置。",
-                    "When off, open BrimDeck again to show hidden panels and open the settings.")),
+                help: Loc.T("关闭后，再次打开 NotchDeck 即可显示隐藏的面板并打开设置。",
+                    "When off, open NotchDeck again to show hidden panels and open the settings.")),
             Row(Loc.T("资源占用", "Resource use"), SegmentBorder(MemoryModes()), help: () => Loc.T(
                 "省资源：收起后很快回收暂时不用的内存，并在空闲期间持续回收，占用最少；再次使用时需要重新读取，部分操作可能稍有卡顿。\n平衡：几分钟没有使用后回收不用的内存，兼顾占用与流畅。\n流畅：收起后不回收内存，常用的数据保留更久，展开和切换页面更流畅，占用较多。\n在设置中关闭的页面，其占用的资源会在一段时间后释放。",
                 "Saver: frees memory not in use soon after the panel closes and keeps freeing it while idle, using the least. It is read again when needed, so some actions may stutter slightly.\nBalanced: frees unused memory after a few minutes without use, balancing resource use and smoothness.\nSmooth: frees no memory after the panel closes and keeps frequently used data longer, so opening the panel and switching pages feel smoother, using more resources.\nThe resources of a page switched off in the settings are released a while later.")),
-            Row(Loc.T("退出 BrimDeck", "Exit BrimDeck"), ActionButton(Loc.T("退出", "Exit"), _app.ExitApplication)));
+            Row(Loc.T("退出 NotchDeck", "Exit NotchDeck"), ActionButton(Loc.T("退出", "Exit"), _app.ExitApplication)));
         SectionTitle(Loc.T("外观与语言", "Appearance and language"));
         var themes = new UniformGrid { Columns=3,Width=292 };
         foreach(var theme in Enum.GetValues<SettingsTheme>())
@@ -713,8 +713,8 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             Loc.T("展开、收起以及收起时外形变化的时长。",
                 "How long expanding, collapsing and changes of the collapsed shape take."));
         var openDelay = SliderRow(Loc.T("展开延迟", "Expand delay"), S.OpenDelay, 0, 2000, 50, Loc.T("毫秒", "ms"), value => Change(s => s.OpenDelay = (int)value),
-            Loc.T("鼠标悬停在 BrimDeck 的收起面板或指示条上多久后，开始展开。0 毫秒表示立即开始展开。",
-                "How long the pointer rests on BrimDeck's collapsed panel or indicator before it starts to expand. 0 ms expands immediately."));
+            Loc.T("鼠标悬停在 NotchDeck 的收起面板或指示条上多久后，开始展开。0 毫秒表示立即开始展开。",
+                "How long the pointer rests on NotchDeck's collapsed panel or indicator before it starts to expand. 0 ms expands immediately."));
         static void Enable(Grid row, bool enabled)
         {
             foreach (var control in row.Children.OfType<FrameworkElement>().Where(control => Grid.GetColumn(control) > 0)) control.IsEnabled = enabled;
@@ -725,8 +725,8 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         Enable(openDelay, !S.ClickToExpand);
         Group(ExpandWayRow(click => Enable(openDelay, !click)), openDelay,
             SliderRow(Loc.T("收起延迟", "Collapse delay"), S.CloseDelay, 0, 2000, 50, Loc.T("毫秒", "ms"), value => Change(s => s.CloseDelay = (int)value),
-                Loc.T("鼠标离开 BrimDeck 的展开面板范围多久后，开始收起。0 毫秒表示立即开始收起。",
-                    "How long after the pointer leaves BrimDeck's expanded panel it starts to collapse. 0 ms collapses immediately.")),
+                Loc.T("鼠标离开 NotchDeck 的展开面板范围多久后，开始收起。0 毫秒表示立即开始收起。",
+                    "How long after the pointer leaves NotchDeck's expanded panel it starts to collapse. 0 ms collapses immediately.")),
             Toggle(Loc.T("启用动画", "Animations"), S.Animations, value => { Change(s => s.Animations = value); Enable(duration, value); }, help:
                 Loc.T("控制面板展开收起、页面切换、悬停与按压反馈等全部动画。关闭，或 Windows 关闭了动画效果、使用高对比度时，界面不再有动画。",
                     "Switches all animation on or off: the panel expanding and collapsing, page changes, hover and press feedback. With it off, or when Windows has animation effects off or uses high contrast, nothing animates.")), duration);
@@ -743,12 +743,12 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             BehaviorRow(Loc.T("有窗口最大化时", "When a window is maximized"), S.Maximized, value => Change(s => s.Maximized = value)),
             BehaviorRow(Loc.T("有应用处于无边框全屏时", "When an app is in borderless full screen"), S.Borderless, value => Change(s => s.Borderless = value)),
             BehaviorRow(Loc.T("有应用处于独占全屏时", "When an app is in exclusive full screen"), S.Exclusive, value => Change(s => s.Exclusive = value)),
-            BehaviorRow(Loc.T("有窗口与 BrimDeck 重叠时", "When a window overlaps BrimDeck"), S.Occupied, value => Change(s => s.Occupied = value),
-                Loc.T("BrimDeck 收起时，有窗口移到它所在的位置就生效，移开后恢复。最大化和全屏窗口按上面的规则处理。",
-                    "Applies when a window is moved onto the collapsed BrimDeck, and ends when it is moved away. Maximized and full-screen windows follow the rules above.")),
+            BehaviorRow(Loc.T("有窗口与 NotchDeck 重叠时", "When a window overlaps NotchDeck"), S.Occupied, value => Change(s => s.Occupied = value),
+                Loc.T("NotchDeck 收起时，有窗口移到它所在的位置就生效，移开后恢复。最大化和全屏窗口按上面的规则处理。",
+                    "Applies when a window is moved onto the collapsed NotchDeck, and ends when it is moved away. Maximized and full-screen windows follow the rules above.")),
             Toggle(Loc.T("同时检测后方窗口", "Also check windows behind"), S.BackgroundWindows, value => Change(s => s.BackgroundWindows = value),
-                help: Loc.T("开启后，正在使用的窗口后方有窗口最大化、无边框全屏或与收起的 BrimDeck 重叠时，也按上面对应的规则处理。关闭后只检测正在使用的窗口。",
-                    "When on, a window behind the window you are using that is maximized, in borderless full screen or overlapping the collapsed BrimDeck also follows the matching rule above. When off, only the window you are using is checked.")),
+                help: Loc.T("开启后，正在使用的窗口后方有窗口最大化、无边框全屏或与收起的 NotchDeck 重叠时，也按上面对应的规则处理。关闭后只检测正在使用的窗口。",
+                    "When on, a window behind the window you are using that is maximized, in borderless full screen or overlapping the collapsed NotchDeck also follows the matching rule above. When off, only the window you are using is checked.")),
             ExceptionsRow()
         })
         {
@@ -1185,7 +1185,9 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
 
     private void About()
     {
-        var description=TextLine(Loc.T("Windows 顶部悬浮面板。", "A floating panel at the top of the Windows screen."),13,TextSecondary);description.Margin=new Thickness(0,0,0,30);_content.Children.Add(description);
+        var description=TextLine(Loc.T("Windows 顶部悬浮面板，以及刘海任务栏。", "A floating panel at the top of the Windows screen, and a notch taskbar."),13,TextSecondary);description.Margin=new Thickness(0,0,0,6);_content.Children.Add(description);
+        // NotchDeck is a fork: the original project and its author are named here, as the Apache License asks.
+        var credit=TextLine(Loc.T($"基于 MoFeng2223 的 BrimDeck（{Core.Brand.Upstream}），由 {Core.Brand.Author} 修改。", $"Based on BrimDeck by MoFeng2223 ({Core.Brand.Upstream}), modified by {Core.Brand.Author}."),12,TextTertiary);credit.Margin=new Thickness(0,0,0,30);_content.Children.Add(credit);
         SectionTitle(Loc.T("软件更新", "Software update"));
         _aboutUpdateView = CreateUpdateView(true); Group(_aboutUpdateView.Root);
         SectionTitle(Loc.T("项目信息", "Project"));
@@ -1196,12 +1198,12 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
         version.Children.Add(notes);
         Group(Row(Loc.T("当前版本", "Current version"),version),
             Row(Loc.T("开源许可证", "License"),TextLine("Apache License 2.0",12,TextSecondary)),
-            Row(Loc.T("项目主页", "Homepage"),Link("GitHub ↗","https://github.com/MoFeng2223/BrimDeck")),
-            Row(Loc.T("问题与建议", "Issues and suggestions"),Link(Loc.T("提交反馈 ↗", "Send feedback ↗"),"https://github.com/MoFeng2223/BrimDeck/issues")),
+            Row(Loc.T("项目主页", "Homepage"),Link("GitHub ↗",Core.Brand.Repository)),
+            Row(Loc.T("问题与建议", "Issues and suggestions"),Link(Loc.T("提交反馈 ↗", "Send feedback ↗"),Core.Brand.Repository + "/issues")),
             // The README's community section in the interface language, so the ways to reach us can change without a new version.
             Row(Loc.T("交流", "Community"),Link(Loc.T("查看交流方式 ↗", "Join the community ↗"),Loc.T(
-                "https://github.com/MoFeng2223/BrimDeck/blob/main/README.zh-CN.md#%E4%BA%A4%E6%B5%81",
-                "https://github.com/MoFeng2223/BrimDeck/blob/main/README.md#community"))));
+                Core.Brand.Upstream + "/blob/main/README.zh-CN.md#%E4%BA%A4%E6%B5%81",
+                Core.Brand.Upstream + "/blob/main/README.md#community"))));
     }
 
     // External links are plain text, so their right edge lines up with the values in the rows above.

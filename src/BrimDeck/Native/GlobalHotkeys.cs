@@ -18,7 +18,7 @@ internal sealed class GlobalHotkeys : IDisposable
 
     public GlobalHotkeys()
     {
-        _source = new HwndSource(new HwndSourceParameters("BrimDeck.Hotkeys") { ParentWindow = new IntPtr(-3), WindowStyle = 0, Width = 0, Height = 0 }); // HWND_MESSAGE
+        _source = new HwndSource(new HwndSourceParameters("NotchDeck.Hotkeys") { ParentWindow = new IntPtr(-3), WindowStyle = 0, Width = 0, Height = 0 }); // HWND_MESSAGE
         _source.AddHook(Hook);
     }
 

@@ -34,7 +34,7 @@ internal sealed class WindowPreview : Window
         UseLayoutRounding = true;
         Resources[typeof(TextBlock)] = NotchTaskbar.SingleLine;
         Content = _cards;
-        Title = "BrimDeck Preview";
+        Title = "NotchDeck Preview";
         SourceInitialized += (_, _) =>
         {
             _handle = new WindowInteropHelper(this).Handle;

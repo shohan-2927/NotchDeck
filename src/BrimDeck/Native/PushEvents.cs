@@ -33,7 +33,7 @@ internal sealed class PushEvents(Action<string, DeviceBattery> received) : IDisp
             if (!same) { _wanted = collections; _dirty = true; }
             if (_thread is null)
             {
-                _thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "BrimDeck pushed batteries" };
+                _thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "NotchDeck pushed batteries" };
                 _thread.Start();
             }
         }

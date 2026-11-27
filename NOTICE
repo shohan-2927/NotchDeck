@@ -1,0 +1,13 @@
+NotchDeck
+Copyright (C) Shohan
+
+NotchDeck is a modified version of BrimDeck (https://github.com/MoFeng2223/BrimDeck), Copyright (C) MoFeng2223, licensed
+under the Apache License, Version 2.0 (see LICENSE).
+
+Changes made in NotchDeck, by Shohan, under the same license:
+- A notch taskbar that replaces the Windows taskbar (src/BrimDeck/NotchTaskbar.cs, WindowPreview.cs, SettingsTaskbar.cs,
+  Native/TaskbarApps.cs, Native/TrayHost.cs, Native/SystemStatus.cs, Native/WindowsTaskbar.cs).
+- A liquid glass look for the taskbar and the island (src/BrimDeck/GlassBackdrop.cs, IslandGlass.cs).
+- Its own identity on Windows: name, data folder, instance lock, startup entry, installer and update source
+  (src/BrimDeck.Core/Brand.cs, scripts/Publish-NotchDeck.ps1), and user-facing text naming it NotchDeck.
+- Smaller changes to the files that hook these in (App, MainWindow, SettingsWindow, Settings, the installer script).

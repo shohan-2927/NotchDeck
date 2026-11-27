@@ -16,8 +16,8 @@ public sealed partial class SettingsWindow
         {
             if (S.NotchTaskbar != value) Change(s => s.NotchTaskbar = value);
             details.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
-        }, help: Loc.T("用刘海样式的任务栏完全取代 Windows 任务栏，包含开始、固定和打开的应用、正在播放的歌曲、通知区域、快速设置和时钟。开启期间 Windows 任务栏不会出现；关闭它或退出 BrimDeck 会恢复 Windows 任务栏。",
-            "Replaces the Windows taskbar with a notch-style taskbar along the bottom of your main display, with Start, pinned and open apps, the song playing, the notification area, quick settings and the clock. The Windows taskbar stays hidden while it is on; turning it off or quitting BrimDeck brings it back."));
+        }, help: Loc.T("用刘海样式的任务栏完全取代 Windows 任务栏，包含开始、固定和打开的应用、正在播放的歌曲、通知区域、快速设置和时钟。开启期间 Windows 任务栏不会出现；关闭它或退出 NotchDeck 会恢复 Windows 任务栏。",
+            "Replaces the Windows taskbar with a notch-style taskbar along the bottom of your main display, with Start, pinned and open apps, the song playing, the notification area, quick settings and the clock. The Windows taskbar stays hidden while it is on; turning it off or quitting NotchDeck brings it back."));
         var top = new StackPanel();
         top.Children.Add(on);
         Group(top);

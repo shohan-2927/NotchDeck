@@ -1,6 +1,8 @@
 using System.IO;
 using System.Runtime.InteropServices;
 
+using BrimDeck.Core;
+
 namespace BrimDeck.Native;
 
 // Hides Windows' own taskbar while the notch taskbar stands in for it, and brings it back.
@@ -18,7 +20,7 @@ internal static class WindowsTaskbar
     private const int AbmGetState = 4, AbmSetState = 10;
     private const int AbsAutoHide = 1, AbsAlwaysOnTop = 2;
     private const int SwHide = 0, SwShowNa = 8;
-    private static readonly string Marker = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BrimDeck", "taskbar-restore.txt");
+    private static readonly string Marker = Path.Combine(Brand.DataFolder, "taskbar-restore.txt");
     private static int? _previousState;
 
     public static bool Hidden => _previousState is not null;

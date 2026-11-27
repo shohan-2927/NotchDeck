@@ -29,7 +29,7 @@ internal static class DisplayPower
         SystemEvents.SessionSwitch += SessionSwitch;
         try
         {
-            _window = new HwndSource(new HwndSourceParameters("BrimDeck display") { WindowStyle = unchecked((int)0x80000000), ExtendedWindowStyle = 0x80 | 0x08000000, Width = 0, Height = 0 });
+            _window = new HwndSource(new HwndSourceParameters("NotchDeck display") { WindowStyle = unchecked((int)0x80000000), ExtendedWindowStyle = 0x80 | 0x08000000, Width = 0, Height = 0 });
             _window.AddHook(PowerMessage);
             Register();
         }

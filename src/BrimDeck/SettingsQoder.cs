@@ -20,7 +20,7 @@ public sealed partial class SettingsWindow
         var variable = QoderUsage.TokenSwitch(edition);
         var grid = AppColumns(); grid.Margin = new Thickness(0, 0, 0, 12);
         string title = Loc.T("CLI 与桌面版 Token", "CLI and desktop tokens");
-        string help = Loc.T($"{edition.Name} CLI 与桌面版默认不记录 Token 数。开启后，BrimDeck 为当前用户设置环境变量 {variable}=1，重新打开 {edition.Name} CLI 与桌面版后，新的对话开始记录。",
+        string help = Loc.T($"{edition.Name} CLI 与桌面版默认不记录 Token 数。开启后，NotchDeck 为当前用户设置环境变量 {variable}=1，重新打开 {edition.Name} CLI 与桌面版后，新的对话开始记录。",
             $"{edition.Name} CLI and the desktop app record no token counts by default. Switching this on sets the user environment variable {variable}=1; conversations after {edition.Name} CLI and the desktop app are opened again are recorded.");
         var line = new Grid();
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, SharedSizeGroup = "SourceLabel" });

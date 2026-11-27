@@ -47,7 +47,7 @@ internal sealed class AudioLevelMeter : IDisposable
             _requested = target; _revision++;
             if (_thread is null)
             {
-                _thread = new Thread(Run) { IsBackground = true, Name = "BrimDeck audio level" };
+                _thread = new Thread(Run) { IsBackground = true, Name = "NotchDeck audio level" };
                 _thread.SetApartmentState(ApartmentState.MTA); _thread.Start();
             }
             _wake.Set();

@@ -1272,7 +1272,7 @@ public sealed partial class UsageService(IDesktopSources desktop, DataLocations?
         if (endpoints.Count == 0 && desktop.AntigravityUnreadable)
         {
             snapshot.StatusLabel = Loc.T("无法读取", "Cannot read");
-            snapshot.Status = Loc.T("Antigravity 以管理员身份运行，BrimDeck 无法读取。请以普通权限启动 Antigravity", "Antigravity runs as administrator, so BrimDeck cannot read it. Start Antigravity without administrator rights.");
+            snapshot.Status = Loc.T("Antigravity 以管理员身份运行，NotchDeck 无法读取。请以普通权限启动 Antigravity", "Antigravity runs as administrator, so NotchDeck cannot read it. Start Antigravity without administrator rights.");
             return;
         }
         if (endpoints.Count == 0)

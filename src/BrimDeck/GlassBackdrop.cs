@@ -92,7 +92,7 @@ internal sealed class GlassBackdrop : IDisposable
         public Pane(bool rounded)
         {
             _rounded = rounded;
-            _source = new HwndSource(new HwndSourceParameters("BrimDeck taskbar glass")
+            _source = new HwndSource(new HwndSourceParameters("NotchDeck taskbar glass")
             {
                 // WS_POPUP; WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST.
                 WindowStyle = unchecked((int)0x80000000), ExtendedWindowStyle = 0x80 | 0x08000000 | 0x20 | 0x8,

@@ -56,7 +56,7 @@ internal sealed class HidBatteries(Dispatcher dispatcher, Action<DeviceSource, I
             _corsair ??= new CorsairReader(Side);
             if (_thread is null)
             {
-                _thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "BrimDeck HID batteries" };
+                _thread = new Thread(Run) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "NotchDeck HID batteries" };
                 _thread.Start();
             }
         }

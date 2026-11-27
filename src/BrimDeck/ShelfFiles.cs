@@ -43,7 +43,7 @@ internal static class ShelfFiles
                     Interlocked.Decrement(ref _pending);
                     Raise();
                 }
-            }) { IsBackground = true, Name = "BrimDeck file icons" };
+            }) { IsBackground = true, Name = "NotchDeck file icons" };
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
         }

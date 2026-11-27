@@ -1,5 +1,41 @@
 <div align="center">
 
+# NotchDeck
+
+**BrimDeck with a notch taskbar and liquid glass.**
+
+NotchDeck is a fork of [BrimDeck](https://github.com/MoFeng2223/BrimDeck) by MoFeng2223. It keeps everything BrimDeck does and adds a taskbar that replaces the Windows taskbar with a notch along the bottom of the screen, and a liquid glass look for the taskbar and the island.
+
+[![Download NotchDeck](https://img.shields.io/badge/Download-NotchDeck%20for%20Windows%2011%20x64-9CB9FF?style=flat-square)](https://github.com/shohan-2927/NotchDeck/releases/latest)
+[![License](https://img.shields.io/badge/License-Apache%202.0-E5A385?style=flat-square)](LICENSE)
+
+</div>
+
+## What NotchDeck adds
+
+- **Notch taskbar** (Settings > Taskbar): replaces the Windows taskbar with a notch along the bottom of your main display, with Start, search, pinned and open apps, the song playing, the notification area, quick settings, the clock and notifications. Windows' taskbar stays hidden while NotchDeck runs and comes back when you quit.
+- **Liquid glass**: the desktop shows through the taskbar and the island, blurred, with a bright rim. A switch gives the solid black look instead.
+- **Liquid motion**: the bar swells under the pointer and its icons grow; hovering an open app shows a live preview of each of its windows.
+- **The real notification area**: your apps' tray icons, following Windows' choice of which show on the taskbar; the chevron opens the hidden ones in place, and clicking an icon opens its own menu or panel.
+- **Out of the way**: the taskbar hides into a small notch when you are not using it and opens when the pointer reaches the bottom of the screen.
+- **Right icons, right groups**: web apps installed from a browser get their own button, and Store apps show their true icons.
+
+## Install
+
+Download `NotchDeck-<version>-Setup.exe` from the [latest release](https://github.com/shohan-2927/NotchDeck/releases/latest) and run it. Windows 10 2004 or later, x64; the taskbar is made for Windows 11.
+
+The installer is not code-signed, so Windows SmartScreen may say "Windows protected your PC". Choose **More info**, then **Run anyway**.
+
+NotchDeck has its own settings, startup entry, installer and updates, so it can be installed next to BrimDeck. On its first start it takes a copy of BrimDeck's settings if it finds them. Don't run both at once: each would put up its own taskbar.
+
+## Credits
+
+NotchDeck is based on [BrimDeck](https://github.com/MoFeng2223/BrimDeck) 1.3.3 by MoFeng2223, licensed under the Apache License 2.0. The changes are by Shohan, under the same license. Everything below is BrimDeck's own README.
+
+---
+
+<div align="center">
+
 <a href="README.md"><img src="https://img.shields.io/badge/English-0A84FF?style=for-the-badge" alt="English"></a>
 <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-3A3A3C?style=for-the-badge" alt="简体中文"></a>
 

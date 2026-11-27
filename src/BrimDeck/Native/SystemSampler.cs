@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Threading;
@@ -150,7 +150,7 @@ internal sealed class SystemSampler : IDisposable
 
     private void StartThread(int generation)
     {
-        var thread = new Thread(() => Run(generation)) { IsBackground = true, Name = "BrimDeck system monitor", Priority = ThreadPriority.BelowNormal };
+        var thread = new Thread(() => Run(generation)) { IsBackground = true, Name = "NotchDeck system monitor", Priority = ThreadPriority.BelowNormal };
         // The shell's icon lookup (ProcessIcons) needs a single-threaded apartment.
         thread.SetApartmentState(ApartmentState.STA);
         _thread = thread;

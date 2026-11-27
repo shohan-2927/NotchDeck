@@ -371,7 +371,7 @@ internal sealed class FrameRates : IDisposable
         }
         finally { Marshal.FreeHGlobal(logfile); }
         ulong trace = _trace;
-        _reader = new Thread(() => ProcessTrace([trace], 1, IntPtr.Zero, IntPtr.Zero)) { IsBackground = true, Name = "BrimDeck frame events" };
+        _reader = new Thread(() => ProcessTrace([trace], 1, IntPtr.Zero, IntPtr.Zero)) { IsBackground = true, Name = "NotchDeck frame events" };
         _reader.Start();
         _flusher = new Timer(_ => Control(0, Session, 3 /* EVENT_TRACE_CONTROL_FLUSH */), null, FlushEvery, FlushEvery);
     }

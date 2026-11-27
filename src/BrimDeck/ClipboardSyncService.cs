@@ -14,7 +14,7 @@ namespace BrimDeck;
 
 internal sealed class ClipboardSyncAccounts
 {
-    public string DeviceName { get; set; } = "BrimDeck " + Environment.MachineName;
+    public string DeviceName { get; set; } = "NotchDeck " + Environment.MachineName;
     public WeTypeIdentity WeType { get; set; } = new();
     public DoubaoIdentity? Doubao { get; set; }
     public LanClipboardPeer? Lan { get; set; }

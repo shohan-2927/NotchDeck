@@ -91,18 +91,19 @@ public partial class App : Application
             new RoutedEventHandler((sender, _) => PanelTheme.Text((System.Windows.Controls.ContextMenu)sender, ((System.Windows.Controls.ContextMenu)sender).PlacementTarget)));
         Resources[SystemParameters.VerticalScrollBarWidthKey] = 7.0;
         var suffix = Environment.UserName;
-        var eventName = "Local\\BrimDeck.Settings." + suffix;
-        _mutex = new Mutex(true, "Local\\BrimDeck.Instance." + suffix, out var first);
+        var eventName = "Local\\" + Brand.InstancePrefix + ".Settings." + suffix;
+        _mutex = new Mutex(true, "Local\\" + Brand.InstancePrefix + ".Instance." + suffix, out var first);
         if (!first)
         {
             try { using var existing = EventWaitHandle.OpenExisting(eventName); existing.Set(); } catch (WaitHandleCannotBeOpenedException) { }
             Shutdown(); return;
         }
-        SetCurrentProcessExplicitAppUserModelID("BrimDeck.Desktop");
+        SetCurrentProcessExplicitAppUserModelID(Brand.AppUserModelId);
         RecordCrashes();
         // A run that ended while the notch taskbar hid Windows' taskbar brings it back first (ApplyTaskbar hides it again).
         Step(WindowsTaskbar.Recover);
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BrimDeck");
+        var folder = Brand.DataFolder;
+        TakeOverBrimDeckData();
         Store = new SettingsStore(folder); Settings = Store.Load();
         ReturnFromRule(); Profiles.Keep(Settings);
         // Before anything is read: a reading left unanswered when the last run ended stops now (SensorGuard).
@@ -186,7 +187,7 @@ public partial class App : Application
     private Action<object>? _recordCrash;
     private void RecordCrashes()
     {
-        var log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BrimDeck", "crash.log");
+        var log = Path.Combine(Brand.DataFolder, "crash.log");
         void Write(object error)
         {
             try
@@ -214,6 +215,30 @@ public partial class App : Application
         Loc.Use(Settings.Language);
         Resources["PinSourceName"] = Loc.T("固定显示", "Pin");
         Resources["UnpinSourceName"] = Loc.T("取消固定", "Unpin");
+    }
+    // A first start of NotchDeck on a PC that had BrimDeck takes over BrimDeck's settings, themes and profiles: copied, so
+    // BrimDeck keeps its own. Only when NotchDeck has no data folder yet; nothing is copied after that.
+    private static void TakeOverBrimDeckData()
+    {
+        try
+        {
+            if (Directory.Exists(Brand.DataFolder) || !Directory.Exists(Brand.UpstreamDataFolder)) return;
+            Directory.CreateDirectory(Brand.DataFolder);
+            foreach (var file in Directory.GetFiles(Brand.UpstreamDataFolder))
+            {
+                // The marker of a hidden Windows taskbar belongs to the run that wrote it, and logs to BrimDeck.
+                var name = Path.GetFileName(file);
+                if (name is "taskbar-restore.txt" || name.EndsWith(".log", StringComparison.OrdinalIgnoreCase)) continue;
+                File.Copy(file, Path.Combine(Brand.DataFolder, name));
+            }
+            var themes = Path.Combine(Brand.UpstreamDataFolder, "themes");
+            if (Directory.Exists(themes))
+            {
+                Directory.CreateDirectory(Path.Combine(Brand.DataFolder, "themes"));
+                foreach (var file in Directory.GetFiles(themes)) File.Copy(file, Path.Combine(Brand.DataFolder, "themes", Path.GetFileName(file)));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
     public void OpenSettings() => ShowSettings(false);
     // The clipboard page's menus open the settings at its own pages (SettingsWindow.ClipboardSettingsPage, TransferSettingsPage).

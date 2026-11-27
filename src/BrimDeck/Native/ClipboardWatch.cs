@@ -34,7 +34,7 @@ internal sealed class ClipboardWatch : IDisposable
     {
         _copied = copied; _excluded = excluded;
         // HWND_MESSAGE: a window that only receives messages.
-        _window = new HwndSource(new HwndSourceParameters("BrimDeck.ClipboardWatch") { ParentWindow = new IntPtr(-3), WindowStyle = 0, Width = 0, Height = 0 });
+        _window = new HwndSource(new HwndSourceParameters("NotchDeck.ClipboardWatch") { ParentWindow = new IntPtr(-3), WindowStyle = 0, Width = 0, Height = 0 });
         _window.AddHook(Hook);
         if (!AddClipboardFormatListener(_window.Handle)) { int error = Marshal.GetLastWin32Error(); _window.Dispose(); throw new Win32Exception(error); }
         _seen = GetClipboardSequenceNumber();

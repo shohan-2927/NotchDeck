@@ -37,7 +37,7 @@ internal sealed class PointerPressObserver : IDisposable
             if (_hook == 0) return;
             try { Dispatcher.Run(); }
             finally { UnhookWindowsHookEx(_hook); _hook = 0; }
-        }) { IsBackground = true, Name = "BrimDeck popup input" };
+        }) { IsBackground = true, Name = "NotchDeck popup input" };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         ready.Wait();

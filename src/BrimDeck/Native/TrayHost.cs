@@ -59,7 +59,7 @@ internal sealed class TrayHost : IDisposable
     {
         _ui = ui;
         var ready = new ManualResetEventSlim();
-        _thread = new Thread(() => Run(ready)) { IsBackground = true, Name = "BrimDeck tray" };
+        _thread = new Thread(() => Run(ready)) { IsBackground = true, Name = "NotchDeck tray" };
         _thread.SetApartmentState(ApartmentState.STA);
         _thread.Start();
         ready.Wait(TimeSpan.FromSeconds(5));

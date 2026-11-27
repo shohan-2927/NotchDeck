@@ -27,7 +27,7 @@ public sealed partial class SettingsWindow
         if (_notesDialog is not null || _updateDialog is not null || !IsVisible) return;
         var updates = _app.Updates;
         string? updatedFrom = updates.UpdatedFrom;
-        var dialog = new Window { Title = Loc.T("BrimDeck 更新内容", "What's new in BrimDeck"), Owner = this, Width = 560, SizeToContent = SizeToContent.Height,
+        var dialog = new Window { Title = Loc.T("NotchDeck 更新内容", "What's new in NotchDeck"), Owner = this, Width = 560, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, FontFamily = SettingsFont(UiFontRole.Panel),
             Background = UI.Brush(Surface), Foreground = UI.Brush(TextPrimary) };
         dialog.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/BrimDeck;component/SettingsResources.xaml", UriKind.Relative) });
