@@ -24,6 +24,8 @@ internal static class TaskbarApps
         public required string Key { get; init; }
         public required string Name { get; init; }
         public string Path { get; init; } = "";
+        // The app's own identity (AppUserModelID), when it sets one: what Windows' taskbar groups windows by.
+        public string AppId { get; init; } = "";
         // The pinned shortcut, launched when the app has no window.
         public string? Shortcut { get; init; }
         public List<Window> Windows { get; } = [];
@@ -39,13 +41,15 @@ internal static class TaskbarApps
     {
         var apps = new List<App>();
         var byPath = new Dictionary<string, App>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (shortcut, target, icon) in PinnedApps())
+        foreach (var (shortcut, target, appId, icon) in PinnedApps())
         {
             var app = new App
             {
-                Key = target.Length > 0 ? target : shortcut,
+                // A web app's shortcut starts its browser: it is told apart by its identity, not the browser's path.
+                Key = IsWebApp(appId) ? "appid:" + appId : target.Length > 0 ? target : shortcut,
                 Name = System.IO.Path.GetFileNameWithoutExtension(shortcut),
                 Path = target,
+                AppId = appId,
                 Shortcut = shortcut,
                 Icon = icon
             };
@@ -53,6 +57,7 @@ internal static class TaskbarApps
         }
 
         var seenProcesses = new HashSet<uint>();
+        var seenWindows = new HashSet<IntPtr>();
         EnumWindows((window, _) =>
         {
             if (window == own || !OnTaskbar(window)) return true;
@@ -61,13 +66,32 @@ internal static class TaskbarApps
             GetWindowText(window, title, title.Capacity);
             GetWindowThreadProcessId(window, out var pid);
             seenProcesses.Add(pid);
+            seenWindows.Add(window);
             var (name, path) = pid == 0 ? ("", "") : ProcessOf(pid);
             // Packaged apps draw inside ApplicationFrameHost: each window is an app of its own, named by its title.
             bool frameHost = path.EndsWith("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase);
             string key = path.Length > 0 && !frameHost ? path : "window:" + window;
+            App? app = null;
+            // Windows groups by the identity a window declares before the program it belongs to: a web app (YouTube installed
+            // from Brave) runs in the browser's program but is an app of its own, with its own button, and joins its pinned
+            // shortcut, which declares the same identity.
+            string appId = WindowAppId(window);
+            if (appId.Length > 0 && apps.FirstOrDefault(a => a.Shortcut is not null && string.Equals(a.AppId, appId, StringComparison.OrdinalIgnoreCase)) is { } pinnedApp)
+                app = pinnedApp;
+            else if (IsWebApp(appId))
+            {
+                key = "appid:" + appId;
+                if (!byPath.TryGetValue(key, out app))
+                {
+                    app = new App { Key = key, Name = title.ToString(), AppId = appId };
+                    byPath[key] = app; apps.Add(app);
+                }
+                // The window's own icon is the web app's; the program's would be the browser's.
+                app.Icon ??= WindowIcon(window);
+            }
             // A pinned app whose shortcut points elsewhere than the running program (an updater's launcher, a versioned
             // folder) is still the same app when the file or the name matches.
-            if (!byPath.TryGetValue(key, out var app) && !frameHost && path.Length > 0)
+            if (app is null && !byPath.TryGetValue(key, out app) && !frameHost && path.Length > 0)
             {
                 var file = System.IO.Path.GetFileName(path);
                 var friendly = FriendlyName(path, name);
@@ -99,11 +123,48 @@ internal static class TaskbarApps
         // first appeared in, as on Windows' taskbar. Apps that closed are forgotten.
         foreach (var gone in FirstSeen.Keys.Where(key => !byPath.ContainsKey(key)).ToList()) FirstSeen.Remove(gone);
         foreach (var gone in Processes.Keys.Where(pid => !seenProcesses.Contains(pid)).ToList()) Processes.Remove(gone);
+        foreach (var gone in WindowAppIds.Keys.Where(w => !seenWindows.Contains(w)).ToList()) WindowAppIds.Remove(gone);
         int pinned = apps.Count(a => a.Shortcut is not null);
         return [.. apps.Take(pinned), .. apps.Skip(pinned).OrderBy(a => FirstSeen.GetValueOrDefault(a.Key, long.MaxValue))];
     }
     private static readonly Dictionary<string, long> FirstSeen = new(StringComparer.OrdinalIgnoreCase);
     private static long _seen;
+
+    // Chromium browsers (Chrome, Edge, Brave) give each installed web app an identity of "<browser>._crx_<app id>".
+    private static bool IsWebApp(string appId) => appId.Contains("._crx_", StringComparison.OrdinalIgnoreCase);
+
+    // A window's AppUserModelID, kept while the window lives once it has one (a browser sets it a moment after the window
+    // appears, so a window without one yet is asked again).
+    private static readonly Dictionary<IntPtr, string> WindowAppIds = [];
+    private static string WindowAppId(IntPtr window)
+    {
+        if (WindowAppIds.TryGetValue(window, out var known)) return known;
+        var id = "";
+        var iid = typeof(IPropertyStore).GUID;
+        if (SHGetPropertyStoreForWindow(window, ref iid, out var store) == 0) { id = ReadAppId(store); Marshal.ReleaseComObject(store); }
+        if (id.Length > 0) WindowAppIds[window] = id;
+        return id;
+    }
+
+    private static string ShortcutAppId(string shortcut)
+    {
+        var iid = typeof(IPropertyStore).GUID;
+        if (SHGetPropertyStoreFromParsingName(shortcut, IntPtr.Zero, 0, ref iid, out var store) != 0) return "";
+        try { return ReadAppId(store); } finally { Marshal.ReleaseComObject(store); }
+    }
+
+    private static string ReadAppId(IPropertyStore store)
+    {
+        // PKEY_AppUserModel_ID; a string comes back as VT_LPWSTR (31).
+        var key = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
+        try
+        {
+            store.GetValue(ref key, out var value);
+            try { return value.vt == 31 && value.p != IntPtr.Zero ? Marshal.PtrToStringUni(value.p) ?? "" : ""; }
+            finally { PropVariantClear(ref value); }
+        }
+        catch (COMException) { return ""; }
+    }
 
     // A process's name and executable, read once while it has windows: opening the process for its path on every refresh
     // costs more than the rest of the refresh together. Forgotten when its windows are gone (its id may be reused).
@@ -116,9 +177,9 @@ internal static class TaskbarApps
 
     // The pinned apps with their icons, read again only when the pinned folder changes (pinning or unpinning writes it) or a
     // minute has passed (the order alone may change in the registry).
-    private static List<(string Shortcut, string Target, BitmapSource? Icon)> _pinned = [];
+    private static List<(string Shortcut, string Target, string AppId, BitmapSource? Icon)> _pinned = [];
     private static DateTime _pinnedFolderWritten, _pinnedRead;
-    private static List<(string Shortcut, string Target, BitmapSource? Icon)> PinnedApps()
+    private static List<(string Shortcut, string Target, string AppId, BitmapSource? Icon)> PinnedApps()
     {
         DateTime written;
         try { written = Directory.Exists(PinnedFolder) ? Directory.GetLastWriteTimeUtc(PinnedFolder) : default; }
@@ -130,7 +191,7 @@ internal static class TaskbarApps
             // The program's own icon: the shortcut's carries the shortcut arrow. A shortcut to something other than a program
             // (a web app's launcher with arguments still points at its browser) keeps the shortcut's icon, which is its own.
             bool program = p.Target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(p.Target) && !Browsers.Contains(System.IO.Path.GetFileName(p.Target));
-            return (p.Shortcut, p.Target, program ? FileIcon(p.Target) ?? FileIcon(p.Shortcut) : FileIcon(p.Shortcut, noArrow: true));
+            return (p.Shortcut, p.Target, ShortcutAppId(p.Shortcut), program ? FileIcon(p.Target) ?? FileIcon(p.Shortcut) : FileIcon(p.Shortcut, noArrow: true));
         })];
         return _pinned;
     }
@@ -366,6 +427,20 @@ internal static class TaskbarApps
         void SetShowCmd(int show);
         void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int size, out int index);
     }
+    [StructLayout(LayoutKind.Sequential, Pack = 4)] private struct PROPERTYKEY { public Guid fmtid; public uint pid; }
+    [StructLayout(LayoutKind.Explicit, Size = 24)] private struct PROPVARIANT { [FieldOffset(0)] public ushort vt; [FieldOffset(8)] public IntPtr p; }
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPropertyStore
+    {
+        void GetCount(out uint count);
+        void GetAt(uint index, out PROPERTYKEY key);
+        void GetValue(ref PROPERTYKEY key, out PROPVARIANT value);
+        void SetValue(ref PROPERTYKEY key, ref PROPVARIANT value);
+        void Commit();
+    }
+    [DllImport("shell32")] private static extern int SHGetPropertyStoreForWindow(IntPtr window, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+    [DllImport("shell32", CharSet = CharSet.Unicode)] private static extern int SHGetPropertyStoreFromParsingName(string path, IntPtr bindContext, int flags, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+    [DllImport("ole32")] private static extern int PropVariantClear(ref PROPVARIANT value);
     [DllImport("shell32", CharSet = CharSet.Unicode)] private static extern uint ExtractIconEx(string file, int index, out IntPtr large, out IntPtr small, uint count);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
