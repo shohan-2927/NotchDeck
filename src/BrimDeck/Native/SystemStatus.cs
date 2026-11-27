@@ -25,11 +25,20 @@ internal sealed class SystemStatus : IDisposable
     private DateTime _deviceOpened;
     private DateTime _networkRead, _microphoneRead;
 
+    // The network is read again when Windows reports a change of address or availability, and once a minute besides.
+    private volatile bool _networkChanged = true;
+    public SystemStatus()
+    {
+        NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged += OnNetworkChanged;
+    }
+    private void OnNetworkChanged(object? sender, EventArgs e) => _networkChanged = true;
+
     public void Refresh()
     {
         var now = DateTime.UtcNow;
-        if (now - _networkRead > TimeSpan.FromSeconds(3)) { _networkRead = now; ReadNetwork(); }
-        if (now - _microphoneRead > TimeSpan.FromSeconds(2)) { _microphoneRead = now; Microphone = ReadMicrophone(); }
+        if (_networkChanged || now - _networkRead > TimeSpan.FromMinutes(1)) { _networkChanged = false; _networkRead = now; ReadNetwork(); }
+        if (now - _microphoneRead > TimeSpan.FromSeconds(3)) { _microphoneRead = now; Microphone = ReadMicrophone(); }
         ReadVolume(now);
         ReadPower();
     }
@@ -54,7 +63,7 @@ internal sealed class SystemStatus : IDisposable
         try
         {
             // The default device can change (headphones plugged in): it is looked up again every few seconds.
-            if (_device is null || now - _deviceOpened > TimeSpan.FromSeconds(5))
+            if (_device is null || now - _deviceOpened > TimeSpan.FromSeconds(30))
             {
                 _enumerator ??= new MMDeviceEnumerator();
                 _device?.Dispose();
@@ -111,7 +120,12 @@ internal sealed class SystemStatus : IDisposable
         return dot >= 0 ? name[(dot + 1)..] : name;
     }
 
-    public void Dispose() { _device?.Dispose(); _enumerator?.Dispose(); }
+    public void Dispose()
+    {
+        NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged -= OnNetworkChanged;
+        _device?.Dispose(); _enumerator?.Dispose();
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct SYSTEM_POWER_STATUS { public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag; public int BatteryLifeTime, BatteryFullLifeTime; }

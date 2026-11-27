@@ -141,7 +141,8 @@ internal sealed class TrayHost : IDisposable
         }
         finally { ready.Set(); }
         if (_window == IntPtr.Zero) return;
-        Announce();
+        // The apps are asked for their icons by the bar (Announce) once its own app bar calls are done: during those this
+        // window steps aside, and icons sent then would go to explorer.
         while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
         {
             TranslateMessage(ref msg);
@@ -241,6 +242,7 @@ internal sealed class TrayHost : IDisposable
     public void RefreshPromoted()
     {
         bool changed = false;
+        _settingsRead = default;
         lock (_icons)
             foreach (var icon in _icons.Values)
             {
@@ -260,31 +262,46 @@ internal sealed class TrayHost : IDisposable
         if (changed) Changed?.Invoke();
     }
 
-    private static bool Promoted(Icon icon)
+    // Windows' list of notification icons and whether each shows on the taskbar, read once and kept until the next refresh
+    // (RefreshPromoted) or for a few seconds while icons are being added.
+    private sealed record Setting(Guid Guid, string Path, uint? Uid, bool Promoted);
+    private static List<Setting> _settings = [];
+    private static DateTime _settingsRead;
+    private static List<Setting> Settings()
     {
+        if (DateTime.UtcNow - _settingsRead < TimeSpan.FromSeconds(5)) return _settings;
+        var list = new List<Setting>();
         try
         {
             using var root = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\NotifyIconSettings");
-            if (root is null) return true;
-            string file = System.IO.Path.GetFileName(icon.Path);
-            foreach (var name in root.GetSubKeyNames())
-            {
-                using var entry = root.OpenSubKey(name);
-                if (entry is null) continue;
-                bool match;
-                if (icon.Guid != Guid.Empty)
-                    match = entry.GetValue("IconGuid") is string g && Guid.TryParse(g, out var id) && id == icon.Guid;
-                else
+            if (root is not null)
+                foreach (var name in root.GetSubKeyNames())
                 {
-                    string path = ResolveKnownFolder(entry.GetValue("ExecutablePath") as string ?? "");
-                    match = entry.GetValue("UID") is int uid && (uint)uid == icon.Id
-                        && (string.Equals(path, icon.Path, StringComparison.OrdinalIgnoreCase)
-                            || file.Length > 0 && string.Equals(System.IO.Path.GetFileName(path), file, StringComparison.OrdinalIgnoreCase));
+                    using var entry = root.OpenSubKey(name);
+                    if (entry is null) continue;
+                    list.Add(new Setting(
+                        entry.GetValue("IconGuid") is string g && Guid.TryParse(g, out var id) ? id : Guid.Empty,
+                        ResolveKnownFolder(entry.GetValue("ExecutablePath") as string ?? ""),
+                        entry.GetValue("UID") is int uid ? (uint)uid : null,
+                        entry.GetValue("IsPromoted") is int promoted && promoted != 0));
                 }
-                if (match) return entry.GetValue("IsPromoted") is int promoted && promoted != 0;
-            }
         }
         catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException) { }
+        _settings = list; _settingsRead = DateTime.UtcNow;
+        return list;
+    }
+
+    private static bool Promoted(Icon icon)
+    {
+        string file = System.IO.Path.GetFileName(icon.Path);
+        foreach (var setting in Settings())
+        {
+            bool match = icon.Guid != Guid.Empty
+                ? setting.Guid == icon.Guid
+                : setting.Uid == icon.Id && (string.Equals(setting.Path, icon.Path, StringComparison.OrdinalIgnoreCase)
+                    || file.Length > 0 && string.Equals(System.IO.Path.GetFileName(setting.Path), file, StringComparison.OrdinalIgnoreCase));
+            if (match) return setting.Promoted;
+        }
         return false;
     }
 

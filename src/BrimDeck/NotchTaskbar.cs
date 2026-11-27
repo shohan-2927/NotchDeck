@@ -73,7 +73,7 @@ internal sealed class NotchTaskbar : Window
     private readonly Path _batteryBolt = new() { Data = Geometry.Parse("M 9.6,1.6 L 6.6,6.4 H 9 L 8.2,10.4 L 11.4,5.4 H 9 Z"), Fill = White, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
     private readonly TextBlock _time = new() { FontSize = 15, FontWeight = FontWeights.Bold, Foreground = White, HorizontalAlignment = HorizontalAlignment.Center, FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI") };
     private readonly TextBlock _date = new() { FontSize = 13, Foreground = Frozen(Color.FromRgb(0xC2, 0xC9, 0xD6)), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, -1, 0, 0) };
-    private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _previewShow = new() { Interval = TimeSpan.FromMilliseconds(380) };
     private readonly DispatcherTimer _previewHide = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private readonly WindowPreview _preview = new();
@@ -141,7 +141,11 @@ internal sealed class NotchTaskbar : Window
         // The bar replaces Windows' taskbar entirely while it runs.
         WindowsTaskbar.Hide();
         _explorer = TrayHost.ExplorerTray();
+        // Now that the bar's app bar calls are done, the apps are asked to bring their notification icons here.
+        _trayHost.Announce();
+        WatchWindows();
         Tick();
+        RefreshApps();
         _tick.Start();
     }
 
@@ -154,7 +158,9 @@ internal sealed class NotchTaskbar : Window
 
     private void Shutdown()
     {
-        _tick.Stop(); _previewShow.Stop(); _previewHide.Stop();
+        _tick.Stop(); _previewShow.Stop(); _previewHide.Stop(); _appsSoon.Stop();
+        foreach (var hook in _hooks) UnhookWinEvent(hook);
+        _hooks.Clear();
         _app.MediaChanged -= UpdateMusic;
         _preview.Close();
         if (_registered) { var data = Data(); SHAppBarMessage(AbmRemove, ref data); _registered = false; }
@@ -241,20 +247,49 @@ internal sealed class NotchTaskbar : Window
 
     private WindowsTaskbar.APPBARDATA Data() => new() { cbSize = Marshal.SizeOf<WindowsTaskbar.APPBARDATA>(), hWnd = _handle };
 
+    // Once a second, on the second: the clock, the status icons, and the checks that keep Windows' taskbar away. The apps
+    // follow Windows' window events instead (WindowEvent), with a slow check behind them.
     private void Tick()
     {
-        var front = TaskbarApps.Foreground();
-        if (front != _handle && front != IntPtr.Zero && front != new WindowInteropHelper(_preview).Handle) _lastFront = front;
+        var now = DateTime.Now;
+        _tick.Interval = TimeSpan.FromMilliseconds(1000 - now.Millisecond + 5);
+        Front(TaskbarApps.Foreground());
         FollowExplorer();
         WindowsTaskbar.Keep();
         _trayHost?.Keep();
-        var now = DateTime.Now;
         _time.Text = now.ToString(_app.Settings.NotchTaskbarShowsSeconds ? "T" : "t");
         _date.Text = now.ToString("d");
-        RefreshApps();
         _status.Refresh();
         UpdateStatus();
-        if (++_slowTicks % 10 == 0) { _trayHost?.RefreshPromoted(); _trayHost?.Prune(); }
+        ++_slowTicks;
+        if (_slowTicks % 5 == 0) RefreshApps();
+        if (_slowTicks % 10 == 0) { _trayHost?.RefreshPromoted(); _trayHost?.Prune(); }
+    }
+
+    private void Front(IntPtr front)
+    {
+        if (front != _handle && front != IntPtr.Zero && front != _previewHandle) _lastFront = front;
+    }
+    private IntPtr _previewHandle => new WindowInteropHelper(_preview).Handle;
+
+    // Windows' events for top-level windows appearing, disappearing, being renamed or coming to the front: the app list is
+    // read again a moment later, once for a burst of them.
+    private readonly DispatcherTimer _appsSoon = new() { Interval = TimeSpan.FromMilliseconds(120) };
+    private readonly List<IntPtr> _hooks = [];
+    private WinEventProc? _onWindowEvent;
+    private void WatchWindows()
+    {
+        _appsSoon.Tick += (_, _) => { _appsSoon.Stop(); RefreshApps(); };
+        _onWindowEvent = (_, winEvent, window, idObject, idChild, _, _) =>
+        {
+            if (idObject != 0 || idChild != 0 || window == IntPtr.Zero || window == _handle) return;
+            if (winEvent == 0x0003) Front(window);
+            else if (GetAncestor(window, 2) != window) return;
+            if (!_appsSoon.IsEnabled) _appsSoon.Start();
+        };
+        // Foreground; destroy, show, hide; name change. Out of context (delivered on this thread), skipping this process.
+        foreach (var (min, max) in new (uint, uint)[] { (0x0003, 0x0003), (0x8001, 0x8003), (0x800C, 0x800C) })
+            _hooks.Add(SetWinEventHook(min, max, IntPtr.Zero, _onWindowEvent, 0, 0, 0x2));
     }
 
     // ---- Layout ----
@@ -587,6 +622,10 @@ internal sealed class NotchTaskbar : Window
     private static UIntPtr SHAppBarMessage(int message, ref WindowsTaskbar.APPBARDATA data) => TrayHost.AppBarMessage(message, ref data);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
     [DllImport("user32")] private static extern uint GetDpiForWindow(IntPtr window);
+    private delegate void WinEventProc(IntPtr hook, uint winEvent, IntPtr window, int idObject, int idChild, uint thread, uint time);
+    [DllImport("user32")] private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc proc, uint pid, uint thread, uint flags);
+    [DllImport("user32")] private static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
     [DllImport("user32")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr window, int index);
     [DllImport("user32", EntryPoint = "SetWindowLongPtrW")] private static extern IntPtr SetWindowLongPtr(IntPtr window, int index, IntPtr value);

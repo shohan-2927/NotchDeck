@@ -39,22 +39,20 @@ internal static class TaskbarApps
     {
         var apps = new List<App>();
         var byPath = new Dictionary<string, App>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (shortcut, target) in Pinned())
+        foreach (var (shortcut, target, icon) in PinnedApps())
         {
-            // The program's own icon: the shortcut's carries the shortcut arrow. A shortcut to something other than a program
-            // (a web app's launcher with arguments still points at its browser) keeps the shortcut's icon, which is its own.
-            bool program = target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(target) && !Browsers.Contains(System.IO.Path.GetFileName(target));
             var app = new App
             {
                 Key = target.Length > 0 ? target : shortcut,
                 Name = System.IO.Path.GetFileNameWithoutExtension(shortcut),
                 Path = target,
                 Shortcut = shortcut,
-                Icon = program ? FileIcon(target) ?? FileIcon(shortcut) : FileIcon(shortcut, noArrow: true)
+                Icon = icon
             };
             if (byPath.TryAdd(app.Key, app)) apps.Add(app);
         }
 
+        var seenProcesses = new HashSet<uint>();
         EnumWindows((window, _) =>
         {
             if (window == own || !OnTaskbar(window)) return true;
@@ -62,7 +60,8 @@ internal static class TaskbarApps
             var title = new StringBuilder(length + 1);
             GetWindowText(window, title, title.Capacity);
             GetWindowThreadProcessId(window, out var pid);
-            var (name, path) = pid == 0 ? ("", "") : AppIdentity.NameAndPath((int)pid);
+            seenProcesses.Add(pid);
+            var (name, path) = pid == 0 ? ("", "") : ProcessOf(pid);
             // Packaged apps draw inside ApplicationFrameHost: each window is an app of its own, named by its title.
             bool frameHost = path.EndsWith("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase);
             string key = path.Length > 0 && !frameHost ? path : "window:" + window;
@@ -99,11 +98,42 @@ internal static class TaskbarApps
         // Windows come in stacking order, which changes with every switch; apps that are not pinned keep the order they
         // first appeared in, as on Windows' taskbar. Apps that closed are forgotten.
         foreach (var gone in FirstSeen.Keys.Where(key => !byPath.ContainsKey(key)).ToList()) FirstSeen.Remove(gone);
+        foreach (var gone in Processes.Keys.Where(pid => !seenProcesses.Contains(pid)).ToList()) Processes.Remove(gone);
         int pinned = apps.Count(a => a.Shortcut is not null);
         return [.. apps.Take(pinned), .. apps.Skip(pinned).OrderBy(a => FirstSeen.GetValueOrDefault(a.Key, long.MaxValue))];
     }
     private static readonly Dictionary<string, long> FirstSeen = new(StringComparer.OrdinalIgnoreCase);
     private static long _seen;
+
+    // A process's name and executable, read once while it has windows: opening the process for its path on every refresh
+    // costs more than the rest of the refresh together. Forgotten when its windows are gone (its id may be reused).
+    private static readonly Dictionary<uint, (string Name, string Path)> Processes = [];
+    private static (string Name, string Path) ProcessOf(uint pid)
+    {
+        if (Processes.TryGetValue(pid, out var known)) return known;
+        return Processes[pid] = AppIdentity.NameAndPath((int)pid);
+    }
+
+    // The pinned apps with their icons, read again only when the pinned folder changes (pinning or unpinning writes it) or a
+    // minute has passed (the order alone may change in the registry).
+    private static List<(string Shortcut, string Target, BitmapSource? Icon)> _pinned = [];
+    private static DateTime _pinnedFolderWritten, _pinnedRead;
+    private static List<(string Shortcut, string Target, BitmapSource? Icon)> PinnedApps()
+    {
+        DateTime written;
+        try { written = Directory.Exists(PinnedFolder) ? Directory.GetLastWriteTimeUtc(PinnedFolder) : default; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { written = default; }
+        if (written == _pinnedFolderWritten && DateTime.UtcNow - _pinnedRead < TimeSpan.FromMinutes(1)) return _pinned;
+        _pinnedFolderWritten = written; _pinnedRead = DateTime.UtcNow;
+        _pinned = [.. Pinned().Select(p =>
+        {
+            // The program's own icon: the shortcut's carries the shortcut arrow. A shortcut to something other than a program
+            // (a web app's launcher with arguments still points at its browser) keeps the shortcut's icon, which is its own.
+            bool program = p.Target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(p.Target) && !Browsers.Contains(System.IO.Path.GetFileName(p.Target));
+            return (p.Shortcut, p.Target, program ? FileIcon(p.Target) ?? FileIcon(p.Shortcut) : FileIcon(p.Shortcut, noArrow: true));
+        })];
+        return _pinned;
+    }
 
     // Whether Windows' taskbar would show a button for the window: visible, not cloaked (another virtual desktop, a suspended
     // packaged app), with a title, and either unowned or marked as an app window, and not a tool window.
@@ -121,11 +151,18 @@ internal static class TaskbarApps
         return name.ToString() is not ("Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd");
     }
 
+    // The program's description (its version resource), read from disk once per program.
+    private static readonly Dictionary<string, string> Descriptions = new(StringComparer.OrdinalIgnoreCase);
     private static string FriendlyName(string path, string fallback)
     {
-        try { var info = FileVersionInfo.GetVersionInfo(path); if (!string.IsNullOrWhiteSpace(info.FileDescription)) return info.FileDescription.Trim(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
-        return fallback;
+        if (!Descriptions.TryGetValue(path, out var description))
+        {
+            description = "";
+            try { var info = FileVersionInfo.GetVersionInfo(path); if (!string.IsNullOrWhiteSpace(info.FileDescription)) description = info.FileDescription.Trim(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+            Descriptions[path] = description;
+        }
+        return description.Length > 0 ? description : fallback;
     }
 
     // The pinned shortcuts in Windows' order (the folder's order is close to it; the exact order is kept in the registry in a
