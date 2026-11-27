@@ -299,7 +299,7 @@ internal static class TaskbarApps
         finally { if (own) DestroyIcon(icon); }
     }
 
-    private static bool Blank(BitmapSource image)
+    internal static bool Blank(BitmapSource image)
     {
         var converted = new FormatConvertedBitmap(image, System.Windows.Media.PixelFormats.Bgra32, null, 0);
         int stride = converted.PixelWidth * 4;

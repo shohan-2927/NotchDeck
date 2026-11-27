@@ -65,28 +65,10 @@ internal static class WindowsTaskbar
     // lift the taskbar with them and it is left alone until they close.
     public static void Keep()
     {
-        if (_previousState is null || DateTime.UtcNow < _shownUntil || ShellFlyoutInFront()) return;
+        if (_previousState is null || ShellFlyoutInFront()) return;
         foreach (var bar in Bars())
             if (IsWindowVisible(bar)) ShowWindow(bar, SwHide);
     }
-
-    // Opens the notification area's hidden icons. The notch taskbar does not draw the tray icons itself (other apps put them
-    // in Windows' taskbar, which offers no way to read them), so Windows' own flyout is opened: the taskbar is shown for a
-    // moment if it is hidden, its notification area is focused (Windows+B, which starts at the hidden-icons button), and
-    // Enter opens it. Keep leaves the taskbar alone while the flyout is in front and hides it again once it closes.
-    public static async void ShowHiddenIcons()
-    {
-        if (_previousState is not null)
-        {
-            _shownUntil = DateTime.UtcNow.AddSeconds(4);
-            ShowBars(true);
-            await Task.Delay(150);
-        }
-        TaskbarApps.WindowsKey(0x42);
-        await Task.Delay(120);
-        TaskbarApps.PressKey(0x0D);
-    }
-    private static DateTime _shownUntil;
 
     private static bool ShellFlyoutInFront()
     {
@@ -106,7 +88,7 @@ internal static class WindowsTaskbar
 
     private static IEnumerable<IntPtr> Bars()
     {
-        var main = FindWindow("Shell_TrayWnd", null);
+        var main = TrayHost.ExplorerTray();
         if (main != IntPtr.Zero) yield return main;
         for (var bar = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "Shell_SecondaryTrayWnd", null); bar != IntPtr.Zero;
              bar = FindWindowEx(IntPtr.Zero, bar, "Shell_SecondaryTrayWnd", null))
@@ -115,13 +97,13 @@ internal static class WindowsTaskbar
 
     private static int GetState()
     {
-        var data = new APPBARDATA { cbSize = Marshal.SizeOf<APPBARDATA>(), hWnd = FindWindow("Shell_TrayWnd", null) };
+        var data = new APPBARDATA { cbSize = Marshal.SizeOf<APPBARDATA>(), hWnd = TrayHost.ExplorerTray() };
         return (int)SHAppBarMessage(AbmGetState, ref data);
     }
 
     private static void SetState(int state)
     {
-        var data = new APPBARDATA { cbSize = Marshal.SizeOf<APPBARDATA>(), hWnd = FindWindow("Shell_TrayWnd", null), lParam = (IntPtr)state };
+        var data = new APPBARDATA { cbSize = Marshal.SizeOf<APPBARDATA>(), hWnd = TrayHost.ExplorerTray(), lParam = (IntPtr)state };
         SHAppBarMessage(AbmSetState, ref data);
     }
 
