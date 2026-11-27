@@ -703,9 +703,15 @@ public partial class MainWindow : Window
     // The surface's transparency (DeckSettings.SurfaceTransparency). ClearType needs an opaque color under the text, so over a
     // see-through surface the island's text is smoothed in grayscale (a pixel theme's stays unsmoothed, PanelTheme.Text). The
     // shadow is cast by an opaque copy of the surface that would show through it, so a see-through surface casts none.
+    private IslandGlass? _islandGlass;
     private void ApplySurface()
     {
         double opacity = 1 - Settings.SurfaceTransparency / 100d;
+        // Liquid glass (IslandGlass): the blur shows through the surface, so the surface is at most half opaque.
+        bool glass = Settings.IslandGlass && new WindowInteropHelper(this).Handle != IntPtr.Zero;
+        if (glass) opacity = Math.Min(opacity, 0.5);
+        if (glass && _islandGlass is null) { _islandGlass = new IslandGlass(this, Island, HoverZone); Closed += (_, _) => { _islandGlass?.Dispose(); _islandGlass = null; }; }
+        else if (!glass && _islandGlass is not null) { _islandGlass.Dispose(); _islandGlass = null; }
         bool clear = opacity < 1;
         Island.SurfaceOpacity = opacity;
         if (Look.Current.Effects.Pixel <= 0)

@@ -611,6 +611,8 @@ public sealed class DeckSettings
     // How much of what lies behind shows through the panel's surface, collapsed and expanded, in percent: 0 is opaque. Only the
     // surface and its theme layers are see-through; text, icons and the rim are drawn as before.
     public int SurfaceTransparency { get; set; }
+    // Liquid glass: the desktop behind the island blurred under its surface, which is then at least partly see-through.
+    public bool IslandGlass { get; set; } = true;
     public const int MaxSurfaceTransparency = 90;
     public int OpenDelay { get; set; } = 0;
     // The collapsed panel opens on a click instead of on hover; OpenDelay then does not apply.

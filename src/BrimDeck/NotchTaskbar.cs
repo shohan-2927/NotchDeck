@@ -159,18 +159,22 @@ internal sealed class NotchTaskbar : Window
         else if (!Glass && _backdrop is not null) { _backdrop.Dispose(); _backdrop = null; }
     }
 
-    // Moves the blur under the body as just drawn (in the window's coordinates), its bottom pushed below the screen so only
-    // its top corners show rounded.
-    private void FollowBody(Rect body)
+    // Moves the blur under the body as just drawn (in the window's coordinates), its bottom pushed below the screen so only its
+    // top corners show rounded, with the swell's columns above it.
+    private void FollowBody(Rect body, List<(double Left, double Right, double Top)> swell)
     {
         if (_backdrop is null || _handle == IntPtr.Zero || !IsVisible) return;
         if (!GetWindowRect(_handle, out var window)) return;
         double scale = GetDpiForWindow(_handle) / 96.0;
-        int x = window.Left + (int)Math.Round(body.X * scale), y = window.Top + (int)Math.Round(body.Y * scale);
-        int w = (int)Math.Round(body.Width * scale), h = (int)Math.Round(body.Height * scale) + (int)Math.Ceiling(12 * scale);
-        _backdrop.Place(x, y, w, h, small: body.Height < 20);
+        int X(double v) => window.Left + (int)Math.Round(v * scale);
+        int Y(double v) => window.Top + (int)Math.Round(v * scale);
+        int x = X(body.X), y = Y(body.Y), w = X(body.Right) - x, h = (int)Math.Round(body.Height * scale) + (int)Math.Ceiling(12 * scale);
+        // Neighbouring columns share their edge (rounded the same way), so no gap shows between them; each top is rounded down,
+        // so the blur never shows above the curve.
+        var columns = swell.Select(c => (X: X(c.Left), Top: (int)Math.Ceiling(window.Top + c.Top * scale), Right: X(c.Right)))
+            .Where(c => c.Right > c.X && c.Top < y).Select(c => (c.X, c.Top, c.Right - c.X)).ToList();
+        _backdrop.Place(x, y, w, h, small: body.Height < 20, columns);
     }
-
     [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
     [DllImport("user32")] private static extern bool GetWindowRect(IntPtr window, out RECT rect);
 
@@ -849,19 +853,18 @@ internal sealed class LiquidShape : FrameworkElement
             g.BezierTo(new Point(_right, h - flare * 0.45), new Point(_right + flare * 0.45, h), new Point(_right + flare, h), true, true);
         }
         geometry.Freeze();
-        BodyDrawn?.Invoke(new Rect(_left, top, _right - _left, _body));
         if (!Glass) { dc.DrawGeometry(Fill, null, geometry); return; }
+        BodyDrawn?.Invoke(new Rect(_left, top, _right - _left, _body), Columns(top, corner));
         // Glass: the window's blurred backdrop (NotchTaskbar.ApplyLook) shows through a light tint that darkens as the bar
         // closes into its notch, so the small notch stays easy to find; a soft highlight falls from the top edge, and a thin
         // bright rim runs round it.
         double open = Math.Clamp((_body - NotchHeight) / (NotchTaskbar.BodyHeight - NotchHeight), 0, 1);
         byte shade = (byte)(140 - 80 * open);
         dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(shade, 12, 12, 16)), null, geometry);
-        // The swell and the flares lie outside the blurred body (GlassBackdrop covers the body's rectangle only): they take the
-        // blur's smoked tint as well, so the glass reads as one piece.
-        var outside = new CombinedGeometry(GeometryCombineMode.Exclude, geometry,
-            new RectangleGeometry(new Rect(_left, top, _right - _left, _body + 20), Math.Min(6, _body / 2), Math.Min(6, _body / 2)));
-        dc.DrawGeometry(OutsideTint, null, outside);
+        // The flares at the bottom ends lie outside the blur (it covers the body and the swell only): they take the blur's
+        // smoked tint, so the glass reads as one piece.
+        var flares = new CombinedGeometry(GeometryCombineMode.Exclude, geometry, new RectangleGeometry(new Rect(_left, top - _lift - 1, _right - _left, _body + _lift + 21)));
+        dc.DrawGeometry(FlareTint, null, flares);
         dc.PushClip(geometry);
         var sheen = new LinearGradientBrush(Color.FromArgb(70, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), new Point(0, 0), new Point(0, 1));
         dc.DrawRectangle(sheen, null, new Rect(_left - flare, top - _lift, _right - _left + 2 * flare, Math.Max(1, _body * 0.55 + _lift)));
@@ -871,11 +874,37 @@ internal sealed class LiquidShape : FrameworkElement
 
     // The look (NotchTaskbar.ApplyLook): glass, or solid black.
     public bool Glass { get; set; }
-    // The body (without the swell and flares) as just drawn, in this element's coordinates: the glass's blur follows it.
-    public event Action<Rect>? BodyDrawn;
-    private static readonly Pen RimPen = FrozenPen();
-    private static readonly Brush OutsideTint = FrozenTint();
+    // The body (without the swell and flares) as just drawn, and the swell as columns over it (left, right, top), in this
+    // element's coordinates: the glass's blur covers them (GlassBackdrop).
+    public event Action<Rect, List<(double Left, double Right, double Top)>>? BodyDrawn;
+    private static readonly Brush FlareTint = FrozenTint();
     private static Brush FrozenTint() { var brush = new SolidColorBrush(Color.FromArgb(110, 22, 18, 18)); brush.Freeze(); return brush; }
+
+    // The swell above the body cut into columns: each spans a stretch of the curve that rises or falls by at most half a pixel,
+    // and is as tall as the curve's lowest point there, so the blur stays inside the curve and its steps stay under the rim.
+    private List<(double Left, double Right, double Top)> Columns(double top, double corner)
+    {
+        var columns = new List<(double, double, double)>();
+        if (_lift < 0.5) return columns;
+        const double Step = 1, Tolerance = 0.5;
+        double Y(double x) => top - _lift * Math.Exp(-Math.Pow(x - _x, 2) / (2 * Width_ * Width_));
+        double from = _left + corner, to = _right - corner;
+        double start = from, low = Y(from), high = low;
+        for (double x = from + Step; x <= to + Step / 2; x += Step)
+        {
+            double y = Y(Math.Min(x, to));
+            double nextLow = Math.Max(low, y), nextHigh = Math.Min(high, y);
+            if (nextLow - nextHigh > Tolerance || x >= to)
+            {
+                if (top - low > 0.6) columns.Add((start, Math.Min(x, to), low));
+                start = x; low = high = y;
+            }
+            else { low = nextLow; high = nextHigh; }
+        }
+        return columns;
+    }
+    private static readonly Pen RimPen = FrozenPen();
+
     private static Pen FrozenPen()
     {
         var pen = new Pen(new LinearGradientBrush(Color.FromArgb(150, 255, 255, 255), Color.FromArgb(40, 255, 255, 255), new Point(0, 0), new Point(0, 1)), 1);

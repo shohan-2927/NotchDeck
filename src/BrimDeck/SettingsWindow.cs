@@ -472,7 +472,10 @@ public sealed partial class SettingsWindow : Window, IKeepsAppFonts
             followRow = Toggle(Loc.T("字体应用到设置窗口", "Apply font to settings window"), S.SettingsFollowsFont,
                 on => { Change(s => s.SettingsFollowsFont = on); RebuildTheme(); });
         }
-        Group(Row(Loc.T("主题", "Theme"),SegmentBorder(themes)),Row(Loc.T("语言", "Language"),language),Row(Loc.T("缩放", "Scale"),scale),transparency,
+        // Liquid glass behind the island (DeckSettings.IslandGlass, IslandGlass).
+        var islandGlass = Toggle(Loc.T("液态玻璃", "Liquid glass"), S.IslandGlass, value => Change(s => s.IslandGlass = value), help:
+            Loc.T("开启后，面板像玻璃一样透出模糊的桌面。", "When on, the panel is glass: the desktop shows through it, blurred."));
+        Group(Row(Loc.T("主题", "Theme"),SegmentBorder(themes)),Row(Loc.T("语言", "Language"),language),Row(Loc.T("缩放", "Scale"),scale),islandGlass,transparency,
             fontRow,followRow,Row(Loc.T("字体预览", "Font preview"),fontSample));
         Interaction(); WindowRules();
     }
