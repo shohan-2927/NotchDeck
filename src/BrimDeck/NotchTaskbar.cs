@@ -106,6 +106,7 @@ internal sealed class NotchTaskbar : Window
         root.Children.Add(_edge);
         Content = root;
         _row.RenderTransform = _rowSlide;
+        _shape.BodyDrawn += FollowBody;
         _row.LayoutUpdated += (_, _) => { FitShape(); TrayRects(); };
         MouseMove += (_, e) => _shape.Follow(e.GetPosition(this).X);
         MouseEnter += (_, _) => { _collapseSoon.Stop(); Expand(); };
@@ -133,11 +134,45 @@ internal sealed class NotchTaskbar : Window
     // settings change, so the auto-hide choice is applied here.
     public void ApplyTheme()
     {
+        ApplyLook();
         Build();
         Place();
         if (!AutoHide) Expand();
         else if (!IsMouseOver) _collapseSoon.Start();
     }
+
+    // ---- Look: liquid glass or black ----
+
+    private bool Glass => _app.Settings.NotchTaskbarGlass;
+    private GlassBackdrop? _backdrop;
+
+    // Glass: a window of its own behind the bar's body carries Windows' acrylic blur (GlassBackdrop), resized with the body
+    // every frame as it swells, grows and closes; the bar's own window draws the glass's tint, rim and highlight over it, with
+    // the smooth edges its transparency gives. Windows' blur fills a window's whole rectangle and cannot be clipped to a shape,
+    // hence the separate window. Black: no backdrop.
+    private void ApplyLook()
+    {
+        _shape.Glass = Glass;
+        _shape.Redraw();
+        if (_handle == IntPtr.Zero) return;
+        if (Glass && _backdrop is null) { _backdrop = new GlassBackdrop(_handle); _shape.Redraw(); }
+        else if (!Glass && _backdrop is not null) { _backdrop.Dispose(); _backdrop = null; }
+    }
+
+    // Moves the blur under the body as just drawn (in the window's coordinates), its bottom pushed below the screen so only
+    // its top corners show rounded.
+    private void FollowBody(Rect body)
+    {
+        if (_backdrop is null || _handle == IntPtr.Zero || !IsVisible) return;
+        if (!GetWindowRect(_handle, out var window)) return;
+        double scale = GetDpiForWindow(_handle) / 96.0;
+        int x = window.Left + (int)Math.Round(body.X * scale), y = window.Top + (int)Math.Round(body.Y * scale);
+        int w = (int)Math.Round(body.Width * scale), h = (int)Math.Round(body.Height * scale) + (int)Math.Ceiling(12 * scale);
+        _backdrop.Place(x, y, w, h, small: body.Height < 20);
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32")] private static extern bool GetWindowRect(IntPtr window, out RECT rect);
 
     // ---- Hiding when not in use ----
 
@@ -206,6 +241,8 @@ internal sealed class NotchTaskbar : Window
         const int GwlExStyle = -20;
         SetWindowLongPtr(_handle, GwlExStyle, (IntPtr)(GetWindowLongPtr(_handle, GwlExStyle).ToInt64() | 0x80 | 0x08000000));
         HwndSource.FromHwnd(_handle)?.AddHook(Hook);
+
+        ApplyLook();
         _trayHost = new TrayHost(Dispatcher);
         _trayHost.Changed += RefreshTray;
         _callback = RegisterWindowMessage("BrimDeck.NotchTaskbar");
@@ -234,7 +271,7 @@ internal sealed class NotchTaskbar : Window
 
     private void Shutdown()
     {
-        _tick.Stop(); _previewShow.Stop(); _previewHide.Stop(); _appsSoon.Stop();
+        _tick.Stop(); _previewShow.Stop(); _previewHide.Stop(); _appsSoon.Stop(); _collapseSoon.Stop(); _backdrop?.Dispose(); _backdrop = null;
         foreach (var hook in _hooks) UnhookWinEvent(hook);
         _hooks.Clear();
         _app.MediaChanged -= UpdateMusic;
@@ -290,7 +327,8 @@ internal sealed class NotchTaskbar : Window
             case AbnPosChanged: Place(); break;
             case AbnFullScreenApp:
                 Visibility = l != IntPtr.Zero ? Visibility.Hidden : Visibility.Visible;
-                if (l != IntPtr.Zero) _preview.HideNow();
+                _backdrop?.Show(l == IntPtr.Zero);
+                if (l != IntPtr.Zero) _preview.HideNow(); else _shape.Redraw();
                 break;
         }
         handled = true;
@@ -811,6 +849,38 @@ internal sealed class LiquidShape : FrameworkElement
             g.BezierTo(new Point(_right, h - flare * 0.45), new Point(_right + flare * 0.45, h), new Point(_right + flare, h), true, true);
         }
         geometry.Freeze();
-        dc.DrawGeometry(Fill, null, geometry);
+        BodyDrawn?.Invoke(new Rect(_left, top, _right - _left, _body));
+        if (!Glass) { dc.DrawGeometry(Fill, null, geometry); return; }
+        // Glass: the window's blurred backdrop (NotchTaskbar.ApplyLook) shows through a light tint that darkens as the bar
+        // closes into its notch, so the small notch stays easy to find; a soft highlight falls from the top edge, and a thin
+        // bright rim runs round it.
+        double open = Math.Clamp((_body - NotchHeight) / (NotchTaskbar.BodyHeight - NotchHeight), 0, 1);
+        byte shade = (byte)(140 - 80 * open);
+        dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(shade, 12, 12, 16)), null, geometry);
+        // The swell and the flares lie outside the blurred body (GlassBackdrop covers the body's rectangle only): they take the
+        // blur's smoked tint as well, so the glass reads as one piece.
+        var outside = new CombinedGeometry(GeometryCombineMode.Exclude, geometry,
+            new RectangleGeometry(new Rect(_left, top, _right - _left, _body + 20), Math.Min(6, _body / 2), Math.Min(6, _body / 2)));
+        dc.DrawGeometry(OutsideTint, null, outside);
+        dc.PushClip(geometry);
+        var sheen = new LinearGradientBrush(Color.FromArgb(70, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), new Point(0, 0), new Point(0, 1));
+        dc.DrawRectangle(sheen, null, new Rect(_left - flare, top - _lift, _right - _left + 2 * flare, Math.Max(1, _body * 0.55 + _lift)));
+        dc.Pop();
+        dc.DrawGeometry(null, RimPen, geometry);
     }
+
+    // The look (NotchTaskbar.ApplyLook): glass, or solid black.
+    public bool Glass { get; set; }
+    // The body (without the swell and flares) as just drawn, in this element's coordinates: the glass's blur follows it.
+    public event Action<Rect>? BodyDrawn;
+    private static readonly Pen RimPen = FrozenPen();
+    private static readonly Brush OutsideTint = FrozenTint();
+    private static Brush FrozenTint() { var brush = new SolidColorBrush(Color.FromArgb(110, 22, 18, 18)); brush.Freeze(); return brush; }
+    private static Pen FrozenPen()
+    {
+        var pen = new Pen(new LinearGradientBrush(Color.FromArgb(150, 255, 255, 255), Color.FromArgb(40, 255, 255, 255), new Point(0, 0), new Point(0, 1)), 1);
+        pen.Freeze();
+        return pen;
+    }
+    public void Redraw() => InvalidateVisual();
 }

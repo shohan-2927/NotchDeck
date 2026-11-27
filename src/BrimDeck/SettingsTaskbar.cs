@@ -23,6 +23,11 @@ public sealed partial class SettingsWindow
         Group(top);
 
         SectionTitle(Loc.T("显示", "Show"));
+        details.Children.Add(Toggle(Loc.T("液态玻璃样式", "Liquid glass style"), S.NotchTaskbarGlass,
+            value => Change(s => s.NotchTaskbarGlass = value), help:
+            Loc.T("开启后，任务栏像玻璃一样透出模糊的桌面，边缘带有高光。关闭后使用纯黑样式。",
+                "When on, the taskbar is glass: the desktop shows through it blurred, with a bright rim along its edge. When off, it's solid black.")));
+        details.Children.Add(new Border { Height = 1, Background = UI.Brush(_palette.RowDivider) });
         details.Children.Add(Toggle(Loc.T("不使用时自动隐藏", "Hide automatically when not in use"), S.NotchTaskbarAutoHide,
             value => Change(s => s.NotchTaskbarAutoHide = value), help:
             Loc.T("开启后，任务栏不使用时会收起为底部的小刘海，鼠标移到屏幕底部时展开。最大化的窗口会占满整个屏幕。",

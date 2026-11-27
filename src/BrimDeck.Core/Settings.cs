@@ -366,6 +366,8 @@ public sealed class DeckSettings
     // The bar draws back into a small notch at the bottom edge while it is not in use and opens again when the pointer
     // reaches it; maximized windows then use the whole screen, as with Windows' own auto-hide.
     public bool NotchTaskbarAutoHide { get; set; } = true;
+    // The bar's surface: liquid glass (the desktop blurred behind a light glass with a bright rim) or solid black.
+    public bool NotchTaskbarGlass { get; set; } = true;
     public bool NotchTaskbarShowsMusic { get; set; } = true;
     public bool NotchTaskbarShowsSeconds { get; set; }
     public SettingsTheme Theme { get; set; } = SettingsTheme.System;
