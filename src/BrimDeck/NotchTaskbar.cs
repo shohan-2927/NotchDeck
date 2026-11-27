@@ -103,10 +103,16 @@ internal sealed class NotchTaskbar : Window
         var root = new Grid();
         root.Children.Add(_shape);
         root.Children.Add(_row);
+        root.Children.Add(_edge);
         Content = root;
+        _row.RenderTransform = _rowSlide;
         _row.LayoutUpdated += (_, _) => { FitShape(); TrayRects(); };
         MouseMove += (_, e) => _shape.Follow(e.GetPosition(this).X);
-        MouseLeave += (_, _) => _shape.Rest();
+        MouseEnter += (_, _) => { _collapseSoon.Stop(); Expand(); };
+        MouseLeave += (_, _) => { _shape.Rest(); if (AutoHide) _collapseSoon.Start(); };
+        _collapseSoon.Tick += (_, _) => { _collapseSoon.Stop(); if (AutoHide) Collapse(); };
+        _preview.PointerLeft += () => { if (AutoHide && !IsMouseOver) _collapseSoon.Start(); };
+        _preview.PointerEntered += () => _collapseSoon.Stop();
 
         _tick.Tick += (_, _) => Tick();
         _previewShow.Tick += (_, _) => { _previewShow.Stop(); ShowPreview(); };
@@ -123,8 +129,76 @@ internal sealed class NotchTaskbar : Window
         Build();
     }
 
-    // Kept for the app's theme changes: the bar keeps its own black look whatever the panel's theme.
-    public void ApplyTheme() => Build();
+    // Kept for the app's theme changes: the bar keeps its own black look whatever the panel's theme. Also called when the
+    // settings change, so the auto-hide choice is applied here.
+    public void ApplyTheme()
+    {
+        Build();
+        Place();
+        if (!AutoHide) Expand();
+        else if (!IsMouseOver) _collapseSoon.Start();
+    }
+
+    // ---- Hiding when not in use ----
+
+    private bool AutoHide => _app.Settings.NotchTaskbarAutoHide;
+    private bool _collapsed;
+    private readonly DispatcherTimer _collapseSoon = new() { Interval = TimeSpan.FromMilliseconds(700) };
+    private readonly TranslateTransform _rowSlide = new();
+    // A strip along the bottom edge under the open bar's place, there only while the bar is hidden: the pointer reaching the
+    // screen's edge there opens the bar, as Windows' hidden taskbar opens. It is drawn all but clear (alpha 1), which is still
+    // enough to receive the mouse in a transparent window.
+    private readonly Border _edge = new()
+    {
+        Height = 3, VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Left,
+        Background = Frozen(Color.FromArgb(1, 0, 0, 0)), Visibility = Visibility.Collapsed
+    };
+
+    private void Collapse()
+    {
+        if (_collapsed || IsMouseOver || _preview.IsMouseOver || _menuOpen) return;
+        // Not while Start, search, quick settings, the notification centre or a tray flyout is in front: the pointer is busy
+        // there, often having come from the bar, and the bar stays to go back to.
+        if (ShellSurfaceInFront()) { _collapseSoon.Start(); return; }
+        _collapsed = true;
+        _preview.HideNow(); _previewShow.Stop();
+        if (_trayOpen) { _trayOpen = false; RefreshTray(); }
+        _shape.Collapse(true);
+        Fade(0, 10);
+        _row.IsHitTestVisible = false;
+        _edge.Visibility = Visibility.Visible;
+    }
+
+    private void Expand()
+    {
+        if (!_collapsed) return;
+        _collapsed = false;
+        _shape.Collapse(false);
+        Fade(1, 0);
+        _row.IsHitTestVisible = true;
+        _edge.Visibility = Visibility.Collapsed;
+    }
+
+    // The row's contents fade and settle as the surface opens and fade and sink as it closes.
+    private void Fade(double opacity, double drop)
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var time = TimeSpan.FromMilliseconds(opacity > 0 ? 220 : 140);
+        _row.BeginAnimation(OpacityProperty, new DoubleAnimation(opacity, time) { EasingFunction = ease, BeginTime = opacity > 0 ? TimeSpan.FromMilliseconds(60) : TimeSpan.Zero });
+        _rowSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(drop, time) { EasingFunction = ease });
+    }
+
+    private bool _menuOpen;
+
+    private static bool ShellSurfaceInFront()
+    {
+        var front = TaskbarApps.Foreground();
+        if (front == IntPtr.Zero) return false;
+        var name = new System.Text.StringBuilder(128);
+        GetClassName(front, name, name.Capacity);
+        return name.ToString() is "Windows.UI.Core.CoreWindow" or "ControlCenterWindow" or "TopLevelWindowForOverflowXamlIsland"
+            or "XamlExplorerHostIslandWindow" or "NotifyIconOverflowWindow" or "#32768";
+    }
 
     private void Initialize()
     {
@@ -147,6 +221,8 @@ internal sealed class NotchTaskbar : Window
         Tick();
         RefreshApps();
         _tick.Start();
+        // Shown at start, then hidden once the pointer is elsewhere.
+        if (AutoHide) _collapseSoon.Start();
     }
 
     private void Register()
@@ -178,18 +254,21 @@ internal sealed class NotchTaskbar : Window
         if (screen is null) return;
         double scale = GetDpiForWindow(_handle) / 96.0;
         int body = (int)Math.Ceiling(BodyHeight * scale), room = (int)Math.Ceiling(Swell * scale);
+        // While the bar hides when not in use, it reserves nothing: maximized windows take the whole screen and the bar,
+        // above them, opens over their bottom edge, as Windows' own auto-hide taskbar does.
+        int reserved = AutoHide ? 0 : body;
         var b = screen.Bounds;
         var data = Data();
         data.uEdge = AbeBottom;
-        data.rc = new WindowsTaskbar.RECT { Left = (int)b.Left, Right = (int)b.Right, Top = (int)b.Bottom - body, Bottom = (int)b.Bottom };
+        data.rc = new WindowsTaskbar.RECT { Left = (int)b.Left, Right = (int)b.Right, Top = (int)b.Bottom - reserved, Bottom = (int)b.Bottom };
         if (_registered)
         {
             SHAppBarMessage(AbmQueryPos, ref data);
-            data.rc.Top = data.rc.Bottom - body;
+            data.rc.Top = data.rc.Bottom - reserved;
             SHAppBarMessage(AbmSetPos, ref data);
         }
         const uint SwpNoActivate = 0x10;
-        SetWindowPos(_handle, new IntPtr(-1), data.rc.Left, data.rc.Top - room, data.rc.Right - data.rc.Left, body + room, SwpNoActivate);
+        SetWindowPos(_handle, new IntPtr(-1), data.rc.Left, data.rc.Bottom - body - room, data.rc.Right - data.rc.Left, body + room, SwpNoActivate);
         _trayHost?.Place(data.rc.Left, data.rc.Top, data.rc.Right - data.rc.Left, body);
     }
 
@@ -328,6 +407,8 @@ internal sealed class NotchTaskbar : Window
         var left = _row.TranslatePoint(new Point(0, 0), this).X;
         var right = _row.TranslatePoint(new Point(_row.ActualWidth, 0), this).X;
         _shape.Fit(left, right);
+        _edge.Margin = new Thickness(left, 0, 0, 0);
+        _edge.Width = Math.Max(0, right - left);
     }
 
     private FrameworkElement StartButton()
@@ -384,7 +465,12 @@ internal sealed class NotchTaskbar : Window
         var menu = new ContextMenu();
         if (app.Shortcut is not null || app.Path.Length > 0) menu.Items.Add(MenuItem(running ? Loc.T("新窗口", "New window") : Loc.T("打开", "Open"), () => TaskbarApps.Launch(app)));
         if (running) menu.Items.Add(MenuItem(app.Windows.Count > 1 ? Loc.T("关闭所有窗口", "Close all windows") : Loc.T("关闭窗口", "Close window"), () => TaskbarApps.Close(app)));
-        if (menu.Items.Count > 0) { button.ContextMenu = menu; menu.Opened += (_, _) => _preview.HideNow(); }
+        if (menu.Items.Count > 0)
+        {
+            button.ContextMenu = menu;
+            menu.Opened += (_, _) => { _preview.HideNow(); _menuOpen = true; _collapseSoon.Stop(); };
+            menu.Closed += (_, _) => { _menuOpen = false; if (AutoHide && !IsMouseOver) _collapseSoon.Start(); };
+        }
         return button;
     }
 
@@ -622,6 +708,7 @@ internal sealed class NotchTaskbar : Window
     private static UIntPtr SHAppBarMessage(int message, ref WindowsTaskbar.APPBARDATA data) => TrayHost.AppBarMessage(message, ref data);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
     [DllImport("user32")] private static extern uint GetDpiForWindow(IntPtr window);
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int size);
     private delegate void WinEventProc(IntPtr hook, uint winEvent, IntPtr window, int idObject, int idChild, uint thread, uint time);
     [DllImport("user32")] private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc proc, uint pid, uint thread, uint flags);
     [DllImport("user32")] private static extern bool UnhookWinEvent(IntPtr hook);
@@ -637,20 +724,40 @@ internal sealed class NotchTaskbar : Window
 internal sealed class LiquidShape : FrameworkElement
 {
     private const double Corner = 13, Flare = 12, Width_ = 92;
+    // The small notch the bar draws back into while it hides (NotchTaskbar.Collapse): its width and height.
+    internal const double NotchWidth = 150, NotchHeight = 7;
     private double _left, _right, _toLeft, _toRight, _x, _toX, _lift, _toLift;
-    private bool _placed, _running;
+    private double _body = NotchTaskbar.BodyHeight, _toBody = NotchTaskbar.BodyHeight;
+    private bool _placed, _running, _collapsed;
+    private (double Left, double Right) _open;
     private static readonly Brush Fill = Brushes.Black;
 
+    // The open bar's ends; while collapsed they are kept for when it opens.
     public void Fit(double left, double right)
     {
-        if (Math.Abs(left - _toLeft) < 0.5 && Math.Abs(right - _toRight) < 0.5) return;
+        _open = (left, right);
+        if (_collapsed) return;
+        if (_placed && Math.Abs(left - _toLeft) < 0.5 && Math.Abs(right - _toRight) < 0.5) return;
         _toLeft = left; _toRight = right;
         if (!_placed) { _left = left; _right = right; _placed = true; }
         Run();
     }
 
+    // Draws the surface back into the small notch at the centre of the bottom edge, or opens it out again to the bar.
+    public void Collapse(bool collapse)
+    {
+        if (collapse == _collapsed || !_placed) return;
+        _collapsed = collapse;
+        double centre = (_open.Left + _open.Right) / 2;
+        (_toLeft, _toRight) = collapse ? (centre - NotchWidth / 2, centre + NotchWidth / 2) : _open;
+        _toBody = collapse ? NotchHeight : NotchTaskbar.BodyHeight;
+        if (collapse) _toLift = 0;
+        Run();
+    }
+
     public void Follow(double x)
     {
+        if (_collapsed) return;
         _toX = x; _toLift = NotchTaskbar.Swell - 2;
         if (_lift < 0.5) _x = x;
         Run();
@@ -669,9 +776,9 @@ internal sealed class LiquidShape : FrameworkElement
     {
         static double Ease(double value, double to, double rate) => Math.Abs(to - value) < 0.05 ? to : value + (to - value) * rate;
         _left = Ease(_left, _toLeft, 0.22); _right = Ease(_right, _toRight, 0.22);
-        _x = Ease(_x, _toX, 0.18); _lift = Ease(_lift, _toLift, 0.16);
+        _x = Ease(_x, _toX, 0.18); _lift = Ease(_lift, _toLift, 0.16); _body = Ease(_body, _toBody, 0.22);
         InvalidateVisual();
-        if (_left == _toLeft && _right == _toRight && _x == _toX && _lift == _toLift)
+        if (_left == _toLeft && _right == _toRight && _x == _toX && _lift == _toLift && _body == _toBody)
         {
             CompositionTarget.Rendering -= Frame;
             _running = false;
@@ -680,23 +787,25 @@ internal sealed class LiquidShape : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
-        if (!_placed || _right - _left < 2 * Corner) return;
-        double h = ActualHeight, top = h - NotchTaskbar.BodyHeight;
+        if (!_placed || _right - _left < 8) return;
+        double h = ActualHeight, top = h - _body;
+        // The corners and flares shrink with the body, so the small notch keeps the bar's shape in little.
+        double corner = Math.Min(Corner, _body / 2), flare = Math.Min(Flare, Math.Max(4, _body * 0.9));
         double Y(double x) => top - _lift * Math.Exp(-Math.Pow(x - _x, 2) / (2 * Width_ * Width_));
         var geometry = new StreamGeometry();
         using (var g = geometry.Open())
         {
-            g.BeginFigure(new Point(_left - Flare, h), true, true);
-            g.BezierTo(new Point(_left - Flare * 0.45, h), new Point(_left, h - Flare * 0.45), new Point(_left, h - Flare), true, true);
-            g.LineTo(new Point(_left, top + Corner), true, true);
-            g.QuadraticBezierTo(new Point(_left, Y(_left)), new Point(_left + Corner, Y(_left + Corner)), true, true);
+            g.BeginFigure(new Point(_left - flare, h), true, true);
+            g.BezierTo(new Point(_left - flare * 0.45, h), new Point(_left, h - flare * 0.45), new Point(_left, Math.Max(h - flare, top + corner)), true, true);
+            g.LineTo(new Point(_left, top + corner), true, true);
+            g.QuadraticBezierTo(new Point(_left, Y(_left)), new Point(_left + corner, Y(_left + corner)), true, true);
             var points = new List<Point>();
-            for (double x = _left + Corner + 4; x < _right - Corner; x += 4) points.Add(new Point(x, Y(x)));
-            points.Add(new Point(_right - Corner, Y(_right - Corner)));
+            for (double x = _left + corner + 4; x < _right - corner; x += 4) points.Add(new Point(x, Y(x)));
+            points.Add(new Point(_right - corner, Y(_right - corner)));
             g.PolyLineTo(points, true, true);
-            g.QuadraticBezierTo(new Point(_right, Y(_right)), new Point(_right, top + Corner), true, true);
-            g.LineTo(new Point(_right, h - Flare), true, true);
-            g.BezierTo(new Point(_right, h - Flare * 0.45), new Point(_right + Flare * 0.45, h), new Point(_right + Flare, h), true, true);
+            g.QuadraticBezierTo(new Point(_right, Y(_right)), new Point(_right, top + corner), true, true);
+            g.LineTo(new Point(_right, Math.Max(h - flare, top + corner)), true, true);
+            g.BezierTo(new Point(_right, h - flare * 0.45), new Point(_right + flare * 0.45, h), new Point(_right + flare, h), true, true);
         }
         geometry.Freeze();
         dc.DrawGeometry(Fill, null, geometry);

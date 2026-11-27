@@ -23,6 +23,11 @@ public sealed partial class SettingsWindow
         Group(top);
 
         SectionTitle(Loc.T("显示", "Show"));
+        details.Children.Add(Toggle(Loc.T("不使用时自动隐藏", "Hide automatically when not in use"), S.NotchTaskbarAutoHide,
+            value => Change(s => s.NotchTaskbarAutoHide = value), help:
+            Loc.T("开启后，任务栏不使用时会收起为底部的小刘海，鼠标移到屏幕底部时展开。最大化的窗口会占满整个屏幕。",
+                "When on, the taskbar draws back into a small notch at the bottom of the screen while you are not using it, and opens when the pointer reaches the bottom edge. Maximized windows then use the whole screen.")));
+        details.Children.Add(new Border { Height = 1, Background = UI.Brush(_palette.RowDivider) });
         details.Children.Add(Toggle(Loc.T("显示正在播放的歌曲", "Show the song playing"), S.NotchTaskbarShowsMusic,
             value => Change(s => s.NotchTaskbarShowsMusic = value), help:
             Loc.T("需要在面板中开启音乐。", "Needs music turned on in the panel.")));

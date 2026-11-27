@@ -363,6 +363,9 @@ public sealed class DeckSettings
     // song playing, the notification area, quick settings and the clock. Off by default. While it is on, it replaces Windows'
     // own taskbar entirely, which stays hidden; turning it off or quitting BrimDeck brings Windows' taskbar back.
     public bool NotchTaskbar { get; set; }
+    // The bar draws back into a small notch at the bottom edge while it is not in use and opens again when the pointer
+    // reaches it; maximized windows then use the whole screen, as with Windows' own auto-hide.
+    public bool NotchTaskbarAutoHide { get; set; } = true;
     public bool NotchTaskbarShowsMusic { get; set; } = true;
     public bool NotchTaskbarShowsSeconds { get; set; }
     public SettingsTheme Theme { get; set; } = SettingsTheme.System;
