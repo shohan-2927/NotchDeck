@@ -379,6 +379,9 @@ internal sealed class NotchTaskbar : Window
         _row.Margin = new Thickness(0);
         _row.Children.Add(new Border { Width = Pad - 6 });
         _row.Children.Add(StartButton());
+        // Search, beside Start as on Windows' taskbar: opens Windows search (Windows+S).
+        var search = Glyph("", 21);
+        _row.Children.Add(Button(search, () => TaskbarApps.WindowsKey(0x53), () => Loc.T("搜索", "Search"), AppSlot, grow: search));
         _row.Children.Add(new Border { Width = 4 });
         _row.Children.Add(_apps);
         _row.Children.Add(_music);

@@ -114,8 +114,10 @@ internal static class TaskbarApps
             }
             if (!FirstSeen.ContainsKey(app.Key)) FirstSeen[app.Key] = ++_seen;
             app.Windows.Add(new Window(window, title.ToString()));
-            // The program's icon first, as Windows' taskbar shows a grouped app: a window's own icon can be made for a light
-            // title bar (a black logo) and vanish on the dark bar.
+            // A Store app's icon comes from its package, as Windows' taskbar and Start show it: its program file may hold no icon
+            // (a generic one with a lock comes back) or a tile made for another place. Otherwise the program's icon, as
+            // Windows' taskbar shows a grouped app: a window's own icon can be made for a light title bar and vanish on the bar.
+            if (app.Icon is null && pid != 0 && PackageAppId(pid) is { Length: > 0 } package) app.Icon = PackageIcon(package, path);
             app.Icon ??= (app.Path.Length > 0 ? FileIcon(app.Path) : null) ?? WindowIcon(window);
             return true;
         }, IntPtr.Zero);
@@ -123,12 +125,92 @@ internal static class TaskbarApps
         // first appeared in, as on Windows' taskbar. Apps that closed are forgotten.
         foreach (var gone in FirstSeen.Keys.Where(key => !byPath.ContainsKey(key)).ToList()) FirstSeen.Remove(gone);
         foreach (var gone in Processes.Keys.Where(pid => !seenProcesses.Contains(pid)).ToList()) Processes.Remove(gone);
+        foreach (var gone in Packages.Keys.Where(pid => !seenProcesses.Contains(pid)).ToList()) Packages.Remove(gone);
         foreach (var gone in WindowAppIds.Keys.Where(w => !seenWindows.Contains(w)).ToList()) WindowAppIds.Remove(gone);
         int pinned = apps.Count(a => a.Shortcut is not null);
         return [.. apps.Take(pinned), .. apps.Skip(pinned).OrderBy(a => FirstSeen.GetValueOrDefault(a.Key, long.MaxValue))];
     }
     private static readonly Dictionary<string, long> FirstSeen = new(StringComparer.OrdinalIgnoreCase);
     private static long _seen;
+
+    // The package app id of a process that runs as a Store (packaged) app ("Publisher.App_hash!App"), "" for any other.
+    private static readonly Dictionary<uint, string> Packages = [];
+    private static string PackageAppId(uint pid)
+    {
+        if (Packages.TryGetValue(pid, out var known)) return known;
+        string id = "";
+        var process = OpenProcess(0x1000, false, pid);
+        if (process != IntPtr.Zero)
+        {
+            try
+            {
+                uint length = 256;
+                var text = new StringBuilder((int)length);
+                if (GetApplicationUserModelId(process, ref length, text) == 0) id = text.ToString();
+            }
+            finally { CloseHandle(process); }
+        }
+        return Packages[pid] = id;
+    }
+
+    // A packaged app's icon as Windows' dark taskbar shows it: the app list logo its manifest names (Square44x44Logo) in the
+    // variant made for dark surfaces ("altform-unplated"), at a size near the bar's. A package without that variant gets the
+    // icon of its entry in the Apps folder, as Start shows it.
+    private static BitmapSource? PackageIcon(string appId, string program)
+    {
+        string cacheKey = "package:" + appId;
+        if (FileIcons.TryGetValue(cacheKey, out var known)) return known;
+        BitmapSource? image = UnplatedLogo(appId, program);
+        if (image is null && SHParseDisplayName(@"shell:AppsFolder\" + appId, IntPtr.Zero, out var item, 0, out _) == 0 && item != IntPtr.Zero)
+        {
+            try
+            {
+                const uint ShgfiIcon = 0x100, ShgfiPidl = 0x8, ShgfiLargeIcon = 0;
+                var info = new SHFILEINFO();
+                if (SHGetFileInfo(item, 0, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(), ShgfiIcon | ShgfiPidl | ShgfiLargeIcon) != IntPtr.Zero && info.hIcon != IntPtr.Zero)
+                    image = FromIcon(info.hIcon, own: true);
+            }
+            finally { Marshal.FreeCoTaskMem(item); }
+        }
+        FileIcons[cacheKey] = image;
+        return image;
+    }
+
+    private static BitmapSource? UnplatedLogo(string appId, string program)
+    {
+        try
+        {
+            // The package's folder: the one under WindowsApps that holds the program.
+            int at = program.IndexOf(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase);
+            if (at < 0) return null;
+            int end = program.IndexOf('\\', at + 13);
+            if (end < 0) return null;
+            string root = program[..end];
+            var manifest = System.Xml.Linq.XDocument.Load(System.IO.Path.Combine(root, "AppxManifest.xml"));
+            string id = appId.Contains('!') ? appId[(appId.IndexOf('!') + 1)..] : "";
+            var application = manifest.Descendants().FirstOrDefault(e => e.Name.LocalName == "Application" && (string?)e.Attribute("Id") == id)
+                ?? manifest.Descendants().FirstOrDefault(e => e.Name.LocalName == "Application");
+            var logo = application?.Descendants().FirstOrDefault(e => e.Name.LocalName == "VisualElements")?.Attribute("Square44x44Logo")?.Value;
+            if (string.IsNullOrEmpty(logo)) return null;
+            string folder = System.IO.Path.GetDirectoryName(System.IO.Path.Combine(root, logo))!, name = System.IO.Path.GetFileNameWithoutExtension(logo);
+            if (!Directory.Exists(folder)) return null;
+            // "AppList.targetsize-48_altform-unplated.png": the smallest at least 40 pixels, else the largest there is.
+            var sizes = Directory.GetFiles(folder, name + ".targetsize-*_altform-unplated.png")
+                .Select(file => (File: file, Size: int.TryParse(System.IO.Path.GetFileName(file)[(name.Length + 12)..].Split('_')[0], out var s) ? s : 0))
+                .Where(c => c.Size > 0).OrderBy(c => c.Size).ToList();
+            if (sizes.Count == 0) return null;
+            var chosen = sizes.FirstOrDefault(c => c.Size >= 40);
+            if (chosen.File is null) chosen = sizes[^1];
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.UriSource = new Uri(chosen.File);
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException or NotSupportedException or ArgumentException) { return null; }
+    }
 
     // Chromium browsers (Chrome, Edge, Brave) give each installed web app an identity of "<browser>._crx_<app id>".
     private static bool IsWebApp(string appId) => appId.Contains("._crx_", StringComparison.OrdinalIgnoreCase);
@@ -441,6 +523,11 @@ internal static class TaskbarApps
     [DllImport("shell32")] private static extern int SHGetPropertyStoreForWindow(IntPtr window, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
     [DllImport("shell32", CharSet = CharSet.Unicode)] private static extern int SHGetPropertyStoreFromParsingName(string path, IntPtr bindContext, int flags, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
     [DllImport("ole32")] private static extern int PropVariantClear(ref PROPVARIANT value);
+    [DllImport("kernel32")] private static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32")] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] private static extern int GetApplicationUserModelId(IntPtr process, ref uint length, StringBuilder id);
+    [DllImport("shell32", CharSet = CharSet.Unicode)] private static extern int SHParseDisplayName(string name, IntPtr bindContext, out IntPtr item, uint attributes, out uint result);
+    [DllImport("shell32", EntryPoint = "SHGetFileInfoW")] private static extern IntPtr SHGetFileInfo(IntPtr item, uint attributes, ref SHFILEINFO info, uint size, uint flags);
     [DllImport("shell32", CharSet = CharSet.Unicode)] private static extern uint ExtractIconEx(string file, int index, out IntPtr large, out IntPtr small, uint count);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
