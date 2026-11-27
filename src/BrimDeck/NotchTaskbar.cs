@@ -29,7 +29,9 @@ namespace BrimDeck;
 // screen, where the bar steps aside. The window never takes the focus (WS_EX_NOACTIVATE).
 internal sealed class NotchTaskbar : Window
 {
-    internal const double BodyHeight = 56, Swell = 14;
+    // The bar's contents are laid out at Design size and drawn at Scale of it, which gives the reference bar's proportions:
+    // a body 46 DIP tall (57 pixels at 125%).
+    internal const double Scale = 0.82, DesignHeight = 56, BodyHeight = DesignHeight * Scale, Swell = 12;
     private const double Pad = 18, AppSlot = 54, AppIcon = 30, TraySlot = 30;
     private const int AbmNew = 0, AbmRemove = 1, AbmQueryPos = 2, AbmSetPos = 3, AbeBottom = 3;
     private const int AbnPosChanged = 1, AbnFullScreenApp = 2;
@@ -49,7 +51,11 @@ internal sealed class NotchTaskbar : Window
 
     private readonly App _app;
     private readonly LiquidShape _shape = new();
-    private readonly StackPanel _row = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Height = BodyHeight };
+    private readonly StackPanel _row = new()
+    {
+        Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Height = DesignHeight,
+        LayoutTransform = new ScaleTransform(Scale, Scale)
+    };
     private readonly StackPanel _apps = new() { Orientation = Orientation.Horizontal };
     private readonly StackPanel _music = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel _tray = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -75,6 +81,7 @@ internal sealed class NotchTaskbar : Window
     private TrayHost? _trayHost;
     private IntPtr _handle;
     private uint _callback;
+    private IntPtr _explorer;
     private bool _registered, _trayOpen;
     private IntPtr _lastFront;
     private string _appsSignature = "", _traySignature = "";
@@ -128,12 +135,21 @@ internal sealed class NotchTaskbar : Window
         _trayHost = new TrayHost(Dispatcher);
         _trayHost.Changed += RefreshTray;
         _callback = RegisterWindowMessage("BrimDeck.NotchTaskbar");
+        // Windows reserves the rectangle given with ABM_SETPOS (the bar's body), not the window, which is taller by the swell.
+        HwndSource.FromHwnd(_handle)?.AddHook(AppBarHook);
+        Register();
+        // The bar replaces Windows' taskbar entirely while it runs.
+        WindowsTaskbar.Hide();
+        _explorer = TrayHost.ExplorerTray();
+        Tick();
+        _tick.Start();
+    }
+
+    private void Register()
+    {
         var data = Data(); data.uCallbackMessage = _callback;
         _registered = SHAppBarMessage(AbmNew, ref data) != UIntPtr.Zero;
         Place();
-        if (_app.Settings.NotchTaskbarHidesWindowsTaskbar) WindowsTaskbar.Hide();
-        Tick();
-        _tick.Start();
     }
 
     private void Shutdown()
@@ -166,28 +182,61 @@ internal sealed class NotchTaskbar : Window
             data.rc.Top = data.rc.Bottom - body;
             SHAppBarMessage(AbmSetPos, ref data);
         }
-        SetWindowPos(_handle, new IntPtr(-1), data.rc.Left, data.rc.Top - room, data.rc.Right - data.rc.Left, body + room, 0x10);
+        const uint SwpNoActivate = 0x10;
+        SetWindowPos(_handle, new IntPtr(-1), data.rc.Left, data.rc.Top - room, data.rc.Right - data.rc.Left, body + room, SwpNoActivate);
         _trayHost?.Place(data.rc.Left, data.rc.Top, data.rc.Right - data.rc.Left, body);
+    }
+
+    // The app bar notifications: the reserved strip moved, or an app went full screen.
+    private IntPtr AppBarHook(IntPtr hwnd, int message, IntPtr w, IntPtr l, ref bool handled)
+    {
+        // As every app bar must: Windows is told when the window moves or is activated, which is when it applies the
+        // reserved area to the work area.
+        const int WmWindowPosChanged = 0x0047, WmActivate = 0x0006, AbmActivate = 6, AbmWindowPosChanged = 9;
+        if (_registered && message is WmWindowPosChanged or WmActivate)
+        {
+            var data = Data();
+            SHAppBarMessage(message == WmActivate ? AbmActivate : AbmWindowPosChanged, ref data);
+            return IntPtr.Zero;
+        }
+        if (_callback == 0 || message != _callback) return IntPtr.Zero;
+        switch ((int)w)
+        {
+            case AbnPosChanged: Place(); break;
+            case AbnFullScreenApp:
+                Visibility = l != IntPtr.Zero ? Visibility.Hidden : Visibility.Visible;
+                if (l != IntPtr.Zero) _preview.HideNow();
+                break;
+        }
+        handled = true;
+        return IntPtr.Zero;
     }
 
     private IntPtr Hook(IntPtr hwnd, int message, IntPtr w, IntPtr l, ref bool handled)
     {
         const int WmDisplayChange = 0x007E, WmDpiChanged = 0x02E0, WmMouseActivate = 0x0021, MaNoActivate = 3;
-        if (_callback != 0 && message == _callback)
-        {
-            switch ((int)w)
-            {
-                case AbnPosChanged: Place(); break;
-                case AbnFullScreenApp:
-                    Visibility = l != IntPtr.Zero ? Visibility.Hidden : Visibility.Visible;
-                    if (l != IntPtr.Zero) _preview.HideNow();
-                    break;
-            }
-            handled = true;
-        }
-        else if (message is WmDisplayChange or WmDpiChanged) Dispatcher.BeginInvoke(Place, DispatcherPriority.Background);
+        if (message is WmDisplayChange or WmDpiChanged) Dispatcher.BeginInvoke(Place, DispatcherPriority.Background);
         else if (message == WmMouseActivate) { handled = true; return (IntPtr)MaNoActivate; }
         return IntPtr.Zero;
+    }
+
+    // Explorer restarted (its taskbar is a new window): the new explorer knows nothing of this bar. Once it has settled, the bar
+    // takes its strip of the screen again, the new taskbar is hidden, and the apps are asked to bring their icons back here.
+    private void FollowExplorer()
+    {
+        var explorer = TrayHost.ExplorerTray();
+        if (explorer == IntPtr.Zero || explorer == _explorer) return;
+        _explorer = explorer;
+        var settle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        settle.Tick += (_, _) =>
+        {
+            settle.Stop();
+            if (_registered) { var data = Data(); SHAppBarMessage(AbmRemove, ref data); }
+            Register();
+            WindowsTaskbar.Keep();
+            _trayHost?.Announce();
+        };
+        settle.Start();
     }
 
     private WindowsTaskbar.APPBARDATA Data() => new() { cbSize = Marshal.SizeOf<WindowsTaskbar.APPBARDATA>(), hWnd = _handle };
@@ -196,6 +245,7 @@ internal sealed class NotchTaskbar : Window
     {
         var front = TaskbarApps.Foreground();
         if (front != _handle && front != IntPtr.Zero && front != new WindowInteropHelper(_preview).Handle) _lastFront = front;
+        FollowExplorer();
         WindowsTaskbar.Keep();
         _trayHost?.Keep();
         var now = DateTime.Now;
@@ -224,7 +274,7 @@ internal sealed class NotchTaskbar : Window
         _row.Children.Add(ClockButton());
         _row.Children.Add(Button(Glyph("", 17), () => TaskbarApps.WindowsKey(0x4E), () => Loc.T("通知", "Notifications"), 40));
         _row.Children.Add(Divider());
-        var desktop = new Border { Width = 12, Height = BodyHeight, Background = Brushes.Transparent };
+        var desktop = new Border { Width = 12, Height = DesignHeight, Background = Brushes.Transparent };
         desktop.MouseLeftButtonUp += (_, e) => { e.Handled = true; TaskbarApps.WindowsKey(0x44); };
         Tip(desktop, () => Loc.T("显示桌面", "Show desktop"));
         _row.Children.Add(desktop);
@@ -241,7 +291,8 @@ internal sealed class NotchTaskbar : Window
     {
         if (!_row.IsLoaded || ActualWidth <= 0) return;
         var left = _row.TranslatePoint(new Point(0, 0), this).X;
-        _shape.Fit(left, left + _row.ActualWidth);
+        var right = _row.TranslatePoint(new Point(_row.ActualWidth, 0), this).X;
+        _shape.Fit(left, right);
     }
 
     private FrameworkElement StartButton()
@@ -487,7 +538,7 @@ internal sealed class NotchTaskbar : Window
 
     private static void Tip(FrameworkElement element, Func<string> text)
     {
-        var label = new TextBlock { Foreground = White, FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.NoWrap };
+        var label = new TextBlock { Foreground = White, FontSize = 11, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.NoWrap };
         var tip = new ToolTip
         {
             Content = label, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0), HasDropShadow = false,
@@ -508,8 +559,8 @@ internal sealed class NotchTaskbar : Window
         if (_pill is not null) return _pill;
         var border = new FrameworkElementFactory(typeof(Border));
         border.SetValue(Border.BackgroundProperty, Brushes.Black);
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(13));
-        border.SetValue(Border.PaddingProperty, new Thickness(13, 6, 13, 7));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(11));
+        border.SetValue(Border.PaddingProperty, new Thickness(11, 5, 11, 6));
         var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
         border.AppendChild(presenter);
         _pill = new ControlTemplate(typeof(ToolTip)) { VisualTree = border };
@@ -533,7 +584,7 @@ internal sealed class NotchTaskbar : Window
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
     }
 
-    [DllImport("shell32")] private static extern UIntPtr SHAppBarMessage(int message, ref WindowsTaskbar.APPBARDATA data);
+    private static UIntPtr SHAppBarMessage(int message, ref WindowsTaskbar.APPBARDATA data) => TrayHost.AppBarMessage(message, ref data);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
     [DllImport("user32")] private static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
@@ -546,7 +597,7 @@ internal sealed class NotchTaskbar : Window
 // asked to be, frame by frame, so the surface moves like a liquid as apps come and go and as the pointer travels.
 internal sealed class LiquidShape : FrameworkElement
 {
-    private const double Corner = 16, Flare = 14, Width_ = 110;
+    private const double Corner = 13, Flare = 12, Width_ = 92;
     private double _left, _right, _toLeft, _toRight, _x, _toX, _lift, _toLift;
     private bool _placed, _running;
     private static readonly Brush Fill = Brushes.Black;

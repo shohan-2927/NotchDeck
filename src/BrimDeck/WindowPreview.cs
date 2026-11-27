@@ -17,7 +17,11 @@ namespace BrimDeck;
 internal sealed class WindowPreview : Window
 {
     private const double ThumbWidth = 256, ThumbHeight = 144;
-    private readonly StackPanel _cards = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(8) };
+    private readonly StackPanel _cards = new()
+    {
+        Orientation = Orientation.Horizontal, Margin = new Thickness(8 * NotchTaskbar.Scale),
+        LayoutTransform = new ScaleTransform(NotchTaskbar.Scale, NotchTaskbar.Scale)
+    };
     private readonly List<(IntPtr Thumb, FrameworkElement Area, IntPtr Source)> _thumbs = [];
     private IntPtr _handle;
     public TaskbarApps.App? App { get; private set; }
@@ -126,15 +130,16 @@ internal sealed class WindowPreview : Window
         foreach (var (thumb, area, _) in _thumbs)
         {
             if (!area.IsLoaded || PresentationSource.FromVisual(area) is null) continue;
-            var origin = area.TransformToAncestor(this).Transform(new Point(0, 0));
+            // The card's area as drawn in the window, after the cards' scale.
+            var bounds = area.TransformToAncestor(this).TransformBounds(new Rect(0, 0, ThumbWidth, ThumbHeight));
             DwmQueryThumbnailSourceSize(thumb, out var size);
-            double w = ThumbWidth, h = ThumbHeight;
+            double w = bounds.Width, h = bounds.Height;
             if (size.cx > 0 && size.cy > 0)
             {
-                double fit = Math.Min(ThumbWidth / size.cx, ThumbHeight / size.cy);
+                double fit = Math.Min(bounds.Width / size.cx, bounds.Height / size.cy);
                 w = size.cx * fit; h = size.cy * fit;
             }
-            double x = origin.X + (ThumbWidth - w) / 2, y = origin.Y + (ThumbHeight - h) / 2;
+            double x = bounds.X + (bounds.Width - w) / 2, y = bounds.Y + (bounds.Height - h) / 2;
             var props = new DWM_THUMBNAIL_PROPERTIES
             {
                 dwFlags = 0x1 | 0x4 | 0x8 | 0x10,

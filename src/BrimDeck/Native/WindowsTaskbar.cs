@@ -7,7 +7,9 @@ namespace BrimDeck.Native;
 //
 // A hidden taskbar window still keeps its strip of the work area, so it is also set to hide itself (auto-hide), which gives
 // that strip back; its earlier auto-hide state is restored with it. Explorer shows the taskbar again on its own now and then
-// (Start, a restart of explorer), so Keep is called on a timer and hides it again unless a shell flyout is in front.
+// (Start, search, the pointer at the screen's edge, a shortcut, a restart of explorer). The notch taskbar replaces it
+// entirely, so it is hidden again the moment it is shown: a WinEvent hook hears every window being shown and hides the
+// taskbar's at once, and Keep, on a timer, catches anything the hook missed and follows explorer when it restarts.
 //
 // What is changed is written to a file first (taskbar-restore.txt in the data folder), so that a run that ended without
 // restoring (a crash, a forced end) is undone on the next start (Recover), whether or not the notch taskbar is still on.
@@ -48,12 +50,20 @@ internal static class WindowsTaskbar
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             SetState(state | AbsAutoHide);
+            _explorer = TrayHost.ExplorerTray();
+        }
+        if (_hook == IntPtr.Zero)
+        {
+            _onShow ??= OnShow;
+            // EVENT_OBJECT_SHOW from every process but this one, delivered on this thread (WINEVENT_OUTOFCONTEXT).
+            _hook = SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, _onShow, 0, 0, 0x0 | 0x2);
         }
         ShowBars(false);
     }
 
     public static void Restore()
     {
+        if (_hook != IntPtr.Zero) { UnhookWinEvent(_hook); _hook = IntPtr.Zero; }
         if (_previousState is not { } state) return;
         _previousState = null;
         SetState(state);
@@ -61,24 +71,33 @@ internal static class WindowsTaskbar
         try { File.Delete(Marker); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    // Hides the taskbar again if explorer showed it, except while Start, search or another shell surface is in front: those
-    // lift the taskbar with them and it is left alone until they close.
+    // Hides the taskbar again if explorer showed it. After explorer restarts (its taskbar is a new window), the taskbar is
+    // set to auto-hide again, which a new explorer may not carry over.
     public static void Keep()
     {
-        if (_previousState is null || ShellFlyoutInFront()) return;
+        if (_previousState is null) return;
+        var explorer = TrayHost.ExplorerTray();
+        if (explorer != IntPtr.Zero && explorer != _explorer)
+        {
+            _explorer = explorer;
+            SetState(_previousState.Value | AbsAutoHide);
+        }
         foreach (var bar in Bars())
             if (IsWindowVisible(bar)) ShowWindow(bar, SwHide);
     }
 
-    private static bool ShellFlyoutInFront()
+    private static IntPtr _hook, _explorer;
+    private static WinEventProc? _onShow;
+
+    private static void OnShow(IntPtr hook, uint winEvent, IntPtr window, int idObject, int idChild, uint thread, uint time)
     {
-        var front = GetForegroundWindow();
-        if (front == IntPtr.Zero) return false;
-        var name = new System.Text.StringBuilder(256);
-        GetClassName(front, name, name.Capacity);
-        return name.ToString() is "Windows.UI.Core.CoreWindow" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd"
-            or "XamlExplorerHostIslandWindow" or "TopLevelWindowForOverflowXamlIsland" or "NotifyIconOverflowWindow"
-            or "ControlCenterWindow";
+        if (idObject != 0 || window == IntPtr.Zero || _previousState is null) return;
+        var name = new System.Text.StringBuilder(64);
+        GetClassName(window, name, name.Capacity);
+        if (name.ToString() is not ("Shell_TrayWnd" or "Shell_SecondaryTrayWnd")) return;
+        GetWindowThreadProcessId(window, out var pid);
+        if (pid == (uint)Environment.ProcessId) return;
+        ShowWindow(window, SwHide);
     }
 
     private static void ShowBars(bool show)
@@ -98,13 +117,13 @@ internal static class WindowsTaskbar
     private static int GetState()
     {
         var data = new APPBARDATA { cbSize = Marshal.SizeOf<APPBARDATA>(), hWnd = TrayHost.ExplorerTray() };
-        return (int)SHAppBarMessage(AbmGetState, ref data);
+        return (int)TrayHost.AppBarMessage(AbmGetState, ref data);
     }
 
     private static void SetState(int state)
     {
         var data = new APPBARDATA { cbSize = Marshal.SizeOf<APPBARDATA>(), hWnd = TrayHost.ExplorerTray(), lParam = (IntPtr)state };
-        SHAppBarMessage(AbmSetState, ref data);
+        TrayHost.AppBarMessage(AbmSetState, ref data);
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -119,6 +138,9 @@ internal static class WindowsTaskbar
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string? title);
     [DllImport("user32")] private static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32")] private static extern bool IsWindowVisible(IntPtr window);
-    [DllImport("user32")] private static extern IntPtr GetForegroundWindow();
+    private delegate void WinEventProc(IntPtr hook, uint winEvent, IntPtr window, int idObject, int idChild, uint thread, uint time);
+    [DllImport("user32")] private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc proc, uint pid, uint thread, uint flags);
+    [DllImport("user32")] private static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int size);
 }

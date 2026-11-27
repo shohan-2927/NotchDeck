@@ -63,6 +63,7 @@ internal sealed class TrayHost : IDisposable
         _thread.SetApartmentState(ApartmentState.STA);
         _thread.Start();
         ready.Wait(TimeSpan.FromSeconds(5));
+        _current = this;
     }
 
     // The icons in the order they were added; read on the UI thread.
@@ -84,11 +85,35 @@ internal sealed class TrayHost : IDisposable
         if (_window != IntPtr.Zero) SetWindowPos(_window, new IntPtr(-1), x, y, width, height, 0x10 | 0x200);
     }
 
+    // Runs app bar calls of this app straight to explorer's taskbar: explorer applies an app bar's room to the work area only
+    // when the request reaches it from the app itself, not passed on through this window. This window steps behind explorer's
+    // for the moment of the call and comes first again after it.
+    private static TrayHost? _current;
+    public static UIntPtr AppBarMessage(int message, ref WindowsTaskbar.APPBARDATA data)
+    {
+        var host = _current;
+        if (host is null || host._window == IntPtr.Zero) return WindowsTaskbar.SHAppBarMessage(message, ref data);
+        SetWindowPos(host._window, new IntPtr(1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x200);
+        try { return WindowsTaskbar.SHAppBarMessage(message, ref data); }
+        finally { host.Keep(); }
+    }
+
     // Keeps this window ahead of explorer's in the window order: Shell_NotifyIcon and SHAppBarMessage use the first one.
     public void Keep()
     {
         if (_window == IntPtr.Zero) return;
         if (FindWindow(ClassName, null) != _window) SetWindowPos(_window, new IntPtr(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10 | 0x200);
+    }
+
+    // Asks running apps to add their icons again, which brings them here while this window is first: at the start, and after
+    // explorer restarts (its new taskbar window may have come first and taken them). The time is kept so that the bar does not
+    // take its own announcement for a restart of explorer.
+    public static DateTime LastAnnounced { get; private set; }
+    public void Announce()
+    {
+        Keep();
+        LastAnnounced = DateTime.UtcNow;
+        SendNotifyMessage(new IntPtr(0xFFFF), RegisterWindowMessage("TaskbarCreated"), IntPtr.Zero, IntPtr.Zero);
     }
 
     // Explorer's own taskbar window: the Shell_TrayWnd that is not this one.
@@ -116,8 +141,7 @@ internal sealed class TrayHost : IDisposable
         }
         finally { ready.Set(); }
         if (_window == IntPtr.Zero) return;
-        // Running apps add their icons again, now here.
-        SendNotifyMessage(new IntPtr(0xFFFF), RegisterWindowMessage("TaskbarCreated"), IntPtr.Zero, IntPtr.Zero);
+        Announce();
         while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
         {
             TranslateMessage(ref msg);
@@ -329,6 +353,7 @@ internal sealed class TrayHost : IDisposable
     public void Dispose()
     {
         _stopping = true;
+        if (_current == this) _current = null;
         if (_window != IntPtr.Zero) PostMessage(_window, WmClose, IntPtr.Zero, IntPtr.Zero);
         _thread.Join(TimeSpan.FromSeconds(2));
         _window = IntPtr.Zero;

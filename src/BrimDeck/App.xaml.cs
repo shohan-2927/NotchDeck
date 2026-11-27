@@ -240,7 +240,7 @@ public partial class App : Application
         if (Settings.NotchTaskbar && _notchTaskbar is null) { _notchTaskbar = new NotchTaskbar(this); _notchTaskbar.Show(); }
         else if (!Settings.NotchTaskbar && _notchTaskbar is not null) { _notchTaskbar.Close(); _notchTaskbar = null; }
         if (_notchTaskbar is null) return;
-        if (Settings.NotchTaskbarHidesWindowsTaskbar) WindowsTaskbar.Hide(); else WindowsTaskbar.Restore();
+        WindowsTaskbar.Hide();
         _notchTaskbar.ApplyTheme();
     }
     // The panel ends a collapsed preview when the pointer reaches it. The settings window clears its own preview state; the

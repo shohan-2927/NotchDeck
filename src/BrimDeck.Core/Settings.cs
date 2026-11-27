@@ -360,10 +360,9 @@ public sealed class DeckSettings
     // (App.ShowFromRelaunch), and the settings window has its own exit button.
     public bool ShowTrayIcon { get; set; } = true;
     // A taskbar drawn as a notch along the bottom edge of the primary screen (NotchTaskbar): Start, pinned and open apps, the
-    // song playing, the notification area, quick settings and the clock. Off by default. While it is on, Windows' own taskbar
-    // is hidden (NotchTaskbarHidesWindowsTaskbar); turning it off or quitting BrimDeck brings Windows' taskbar back.
+    // song playing, the notification area, quick settings and the clock. Off by default. While it is on, it replaces Windows'
+    // own taskbar entirely, which stays hidden; turning it off or quitting BrimDeck brings Windows' taskbar back.
     public bool NotchTaskbar { get; set; }
-    public bool NotchTaskbarHidesWindowsTaskbar { get; set; } = true;
     public bool NotchTaskbarShowsMusic { get; set; } = true;
     public bool NotchTaskbarShowsSeconds { get; set; }
     public SettingsTheme Theme { get; set; } = SettingsTheme.System;
