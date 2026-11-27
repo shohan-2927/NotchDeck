@@ -1,0 +1,367 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
+
+namespace BrimDeck.Native;
+
+// The apps the notch taskbar shows: the ones pinned to Windows' taskbar, then the ones with a window on the taskbar, one button
+// per application. A pinned app that runs keeps its pinned place.
+//
+// Pinned apps are read from the shortcuts Windows keeps for them (User Pinned\TaskBar). Apps pinned from the Store or as
+// packaged apps have no shortcut there, so they show only while they run.
+internal static class TaskbarApps
+{
+    internal sealed record Window(IntPtr Handle, string Title);
+
+    // Key: what groups windows into one button (the executable path, or the window itself for a window with no readable path).
+    internal sealed class App
+    {
+        public required string Key { get; init; }
+        public required string Name { get; init; }
+        public string Path { get; init; } = "";
+        // The pinned shortcut, launched when the app has no window.
+        public string? Shortcut { get; init; }
+        public List<Window> Windows { get; } = [];
+        public BitmapSource? Icon { get; set; }
+    }
+
+    private static readonly string PinnedFolder = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar");
+    private static readonly Dictionary<string, BitmapSource?> FileIcons = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, (DateTime Written, string Target)> Shortcuts = new(StringComparer.OrdinalIgnoreCase);
+
+    public static List<App> Current(IntPtr own)
+    {
+        var apps = new List<App>();
+        var byPath = new Dictionary<string, App>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (shortcut, target) in Pinned())
+        {
+            // The program's own icon: the shortcut's carries the shortcut arrow. A shortcut to something other than a program
+            // (a web app's launcher with arguments still points at its browser) keeps the shortcut's icon, which is its own.
+            bool program = target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(target) && !Browsers.Contains(System.IO.Path.GetFileName(target));
+            var app = new App
+            {
+                Key = target.Length > 0 ? target : shortcut,
+                Name = System.IO.Path.GetFileNameWithoutExtension(shortcut),
+                Path = target,
+                Shortcut = shortcut,
+                Icon = program ? FileIcon(target) ?? FileIcon(shortcut) : FileIcon(shortcut, noArrow: true)
+            };
+            if (byPath.TryAdd(app.Key, app)) apps.Add(app);
+        }
+
+        EnumWindows((window, _) =>
+        {
+            if (window == own || !OnTaskbar(window)) return true;
+            int length = GetWindowTextLength(window);
+            var title = new StringBuilder(length + 1);
+            GetWindowText(window, title, title.Capacity);
+            GetWindowThreadProcessId(window, out var pid);
+            var (name, path) = pid == 0 ? ("", "") : AppIdentity.NameAndPath((int)pid);
+            // Packaged apps draw inside ApplicationFrameHost: each window is an app of its own, named by its title.
+            bool frameHost = path.EndsWith("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase);
+            string key = path.Length > 0 && !frameHost ? path : "window:" + window;
+            // A pinned app whose shortcut points elsewhere than the running program (an updater's launcher, a versioned
+            // folder) is still the same app when the file or the name matches.
+            if (!byPath.TryGetValue(key, out var app) && !frameHost && path.Length > 0)
+            {
+                var file = System.IO.Path.GetFileName(path);
+                var friendly = FriendlyName(path, name);
+                app = apps.FirstOrDefault(a => a.Shortcut is not null && a.Windows.Count == 0 && a.Path.Length > 0
+                        && !Browsers.Contains(System.IO.Path.GetFileName(a.Path))
+                        && string.Equals(System.IO.Path.GetFileName(a.Path), file, StringComparison.OrdinalIgnoreCase))
+                    ?? apps.FirstOrDefault(a => a.Shortcut is not null && a.Windows.Count == 0
+                        && (string.Equals(a.Name, friendly, StringComparison.OrdinalIgnoreCase) || string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase)));
+                if (app is not null) byPath[key] = app;
+            }
+            if (app is null)
+            {
+                app = new App
+                {
+                    Key = key,
+                    Name = frameHost || name.Length == 0 ? title.ToString() : FriendlyName(path, name),
+                    Path = frameHost ? "" : path,
+                };
+                byPath[key] = app; apps.Add(app);
+            }
+            if (!FirstSeen.ContainsKey(app.Key)) FirstSeen[app.Key] = ++_seen;
+            app.Windows.Add(new Window(window, title.ToString()));
+            // The program's icon first, as Windows' taskbar shows a grouped app: a window's own icon can be made for a light
+            // title bar (a black logo) and vanish on the dark bar.
+            app.Icon ??= (app.Path.Length > 0 ? FileIcon(app.Path) : null) ?? WindowIcon(window);
+            return true;
+        }, IntPtr.Zero);
+        // Windows come in stacking order, which changes with every switch; apps that are not pinned keep the order they
+        // first appeared in, as on Windows' taskbar. Apps that closed are forgotten.
+        foreach (var gone in FirstSeen.Keys.Where(key => !byPath.ContainsKey(key)).ToList()) FirstSeen.Remove(gone);
+        int pinned = apps.Count(a => a.Shortcut is not null);
+        return [.. apps.Take(pinned), .. apps.Skip(pinned).OrderBy(a => FirstSeen.GetValueOrDefault(a.Key, long.MaxValue))];
+    }
+    private static readonly Dictionary<string, long> FirstSeen = new(StringComparer.OrdinalIgnoreCase);
+    private static long _seen;
+
+    // Whether Windows' taskbar would show a button for the window: visible, not cloaked (another virtual desktop, a suspended
+    // packaged app), with a title, and either unowned or marked as an app window, and not a tool window.
+    private static bool OnTaskbar(IntPtr window)
+    {
+        const int GwOwner = 4, GwlExStyle = -20;
+        const long WsExToolWindow = 0x80, WsExAppWindow = 0x40000, WsExNoActivate = 0x08000000;
+        if (!IsWindowVisible(window) || GetWindowTextLength(window) == 0) return false;
+        long ex = GetWindowLongPtr(window, GwlExStyle).ToInt64();
+        bool appWindow = (ex & WsExAppWindow) != 0;
+        if (!appWindow && ((ex & WsExToolWindow) != 0 || (ex & WsExNoActivate) != 0 || GetWindow(window, GwOwner) != IntPtr.Zero)) return false;
+        if (DwmGetWindowAttribute(window, 14, out int cloaked, sizeof(int)) == 0 && cloaked != 0) return false;
+        var name = new StringBuilder(64);
+        GetClassName(window, name, name.Capacity);
+        return name.ToString() is not ("Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd");
+    }
+
+    private static string FriendlyName(string path, string fallback)
+    {
+        try { var info = FileVersionInfo.GetVersionInfo(path); if (!string.IsNullOrWhiteSpace(info.FileDescription)) return info.FileDescription.Trim(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+        return fallback;
+    }
+
+    // The pinned shortcuts in Windows' order (the folder's order is close to it; the exact order is kept in the registry in a
+    // format of its own) and the program each opens.
+    private static IEnumerable<(string Shortcut, string Target)> Pinned()
+    {
+        string[] files;
+        try { files = Directory.Exists(PinnedFolder) ? Directory.GetFiles(PinnedFolder, "*.lnk") : []; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { files = []; }
+        var order = PinnedOrder();
+        foreach (var file in files.OrderBy(f => order.AsSpan().IndexOf(Encoding.Unicode.GetBytes(System.IO.Path.GetFileName(f))) is var at and >= 0 ? at : int.MaxValue)
+                     .ThenBy(f => f, StringComparer.OrdinalIgnoreCase))
+        {
+            // File Explorer's own window is explorer.exe, which also draws the desktop; it is matched by its path like any other.
+            yield return (file, ShortcutTarget(file));
+        }
+    }
+
+    // Windows keeps the pinned order in the Taskband key's Favorites value, a list of shell items that names each shortcut's
+    // file in UTF-16; the place of each name in it gives the order. Empty when the value is missing.
+    private static byte[] PinnedOrder()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband");
+            return key?.GetValue("Favorites") as byte[] ?? [];
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException) { return []; }
+    }
+
+    private static string ShortcutTarget(string shortcut)
+    {
+        DateTime written;
+        try { written = File.GetLastWriteTimeUtc(shortcut); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
+        if (Shortcuts.TryGetValue(shortcut, out var known) && known.Written == written) return known.Target;
+        string target = "";
+        try
+        {
+            var link = (IShellLinkW)new ShellLink();
+            ((IPersistFile)link).Load(shortcut, 0);
+            var path = new StringBuilder(1024);
+            link.GetPath(path, path.Capacity, IntPtr.Zero, 0);
+            target = path.ToString();
+            Marshal.FinalReleaseComObject(link);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException or UnauthorizedAccessException) { }
+        Shortcuts[shortcut] = (written, target);
+        return target;
+    }
+
+    // Brings an app's window to the front, or minimizes it when it already is (lastFront: the window in front before the
+    // taskbar was clicked). An app with several windows brings the next one forward on each click.
+    public static void Activate(App app, IntPtr lastFront)
+    {
+        if (app.Windows.Count == 0) { Launch(app); return; }
+        int index = app.Windows.FindIndex(w => w.Handle == lastFront);
+        if (index >= 0 && app.Windows.Count == 1 && !IsIconic(lastFront)) { ShowWindow(lastFront, 6); return; }
+        var next = app.Windows[index < 0 ? 0 : (index + 1) % app.Windows.Count].Handle;
+        Focus(next);
+    }
+
+    public static void Focus(IntPtr window)
+    {
+        if (IsIconic(window)) ShowWindow(window, 9);
+        SetForegroundWindow(window);
+    }
+
+    public static void Launch(App app)
+    {
+        string? file = app.Shortcut ?? (app.Path.Length > 0 ? app.Path : null);
+        if (file is null) return;
+        try { Process.Start(new ProcessStartInfo(file) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or FileNotFoundException) { }
+    }
+
+    public static void Close(App app)
+    {
+        const uint WmClose = 0x0010;
+        foreach (var window in app.Windows) PostMessage(window.Handle, WmClose, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    public static IntPtr Foreground() => GetForegroundWindow();
+
+    // Presses a key combination with the Windows key, as the shell's own shortcuts: Start (no key), quick settings (A), the
+    // notification centre and calendar (N).
+    public static void WindowsKey(ushort key = 0)
+    {
+        const ushort Win = 0x5B;
+        var inputs = new List<INPUT> { Key(Win, false) };
+        if (key != 0) { inputs.Add(Key(key, false)); inputs.Add(Key(key, true)); }
+        inputs.Add(Key(Win, true));
+        var array = inputs.ToArray();
+        SendInput((uint)array.Length, array, Marshal.SizeOf<INPUT>());
+    }
+
+    public static void PressKey(ushort key)
+    {
+        var array = new[] { Key(key, false), Key(key, true) };
+        SendInput((uint)array.Length, array, Marshal.SizeOf<INPUT>());
+    }
+
+    private static INPUT Key(ushort key, bool up) => new() { type = 1, ki = new KEYBDINPUT { wVk = key, dwFlags = up ? 2u : 0u } };
+
+    private static BitmapSource? WindowIcon(IntPtr window)
+    {
+        const uint WmGetIcon = 0x007F, SmtoAbortIfHung = 2;
+        IntPtr icon = IntPtr.Zero;
+        foreach (var kind in (ReadOnlySpan<int>)[1, 2, 0])
+        {
+            if (SendMessageTimeout(window, WmGetIcon, (IntPtr)kind, IntPtr.Zero, SmtoAbortIfHung, 100, out icon) != IntPtr.Zero && icon != IntPtr.Zero) break;
+            icon = IntPtr.Zero;
+        }
+        if (icon == IntPtr.Zero) icon = GetClassLongPtr(window, -14);
+        if (icon == IntPtr.Zero) icon = GetClassLongPtr(window, -34);
+        return icon == IntPtr.Zero ? null : FromIcon(icon, own: false);
+    }
+
+    // Browsers: a shortcut to one is usually a web app (a browser started with an app id), which is told apart by its own icon.
+    private static readonly HashSet<string> Browsers = new(StringComparer.OrdinalIgnoreCase) { "chrome_proxy.exe", "msedge_proxy.exe", "brave_proxy.exe" };
+
+    // noArrow: a shortcut's icon read from the icon it names, without the arrow the shell lays over shortcuts.
+    private static BitmapSource? FileIcon(string path, bool noArrow = false)
+    {
+        string cacheKey = noArrow ? "noarrow:" + path : path;
+        if (FileIcons.TryGetValue(cacheKey, out var known)) return known;
+        BitmapSource? image = null;
+        // A program's icon is read from the file itself: the shell's adds its badges (the shortcut arrow, a lock on a protected folder).
+        var source = noArrow ? ShortcutIcon(path) : path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? (path, 0) : ((string, int)?)null;
+        if (source is { } from && ExtractIconEx(from.Item1, from.Item2, out var large, out var small, 1) > 0)
+        {
+            if (small != IntPtr.Zero) DestroyIcon(small);
+            if (large != IntPtr.Zero) image = FromIcon(large, own: true);
+        }
+        if (image is null)
+        {
+            const uint ShgfiIcon = 0x100, ShgfiLargeIcon = 0;
+            var info = new SHFILEINFO();
+            if (SHGetFileInfo(path, 0, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(), ShgfiIcon | ShgfiLargeIcon) != IntPtr.Zero && info.hIcon != IntPtr.Zero)
+                image = FromIcon(info.hIcon, own: true);
+        }
+        FileIcons[cacheKey] = image;
+        return image;
+    }
+
+    private static (string, int)? ShortcutIcon(string shortcut)
+    {
+        try
+        {
+            var link = (IShellLinkW)new ShellLink();
+            ((IPersistFile)link).Load(shortcut, 0);
+            var file = new StringBuilder(1024);
+            link.GetIconLocation(file, file.Capacity, out int index);
+            string location = Environment.ExpandEnvironmentVariables(file.ToString());
+            if (location.Length == 0) { var target = new StringBuilder(1024); link.GetPath(target, target.Capacity, IntPtr.Zero, 0); location = target.ToString(); index = 0; }
+            Marshal.FinalReleaseComObject(link);
+            return location.Length > 0 && File.Exists(location) ? (location, index) : null;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static BitmapSource? FromIcon(IntPtr icon, bool own)
+    {
+        try
+        {
+            var image = Imaging.CreateBitmapSourceFromHIcon(icon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            image.Freeze();
+            // Some windows answer with an icon that draws nothing; the caller then looks for another.
+            return Blank(image) ? null : image;
+        }
+        catch (Exception ex) when (ex is COMException or ArgumentException or InvalidOperationException) { return null; }
+        finally { if (own) DestroyIcon(icon); }
+    }
+
+    private static bool Blank(BitmapSource image)
+    {
+        var converted = new FormatConvertedBitmap(image, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+        int stride = converted.PixelWidth * 4;
+        var pixels = new byte[stride * converted.PixelHeight];
+        converted.CopyPixels(pixels, stride, 0);
+        for (int i = 3; i < pixels.Length; i += 4) if (pixels[i] > 16) return false;
+        return true;
+    }
+
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")] private class ShellLink { }
+    // IShellLinkW in its vtable order, up to GetIconLocation; the members not called are declared only to keep the order.
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+    private interface IShellLinkW
+    {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int size, IntPtr findData, uint flags);
+        void GetIDList(out IntPtr list);
+        void SetIDList(IntPtr list);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder name, int size);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder dir, int size);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args, int size);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+        void GetHotkey(out short hotkey);
+        void SetHotkey(short hotkey);
+        void GetShowCmd(out int show);
+        void SetShowCmd(int show);
+        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int size, out int index);
+    }
+    [DllImport("shell32", CharSet = CharSet.Unicode)] private static extern uint ExtractIconEx(string file, int index, out IntPtr large, out IntPtr small, uint count);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHFILEINFO
+    {
+        public IntPtr hIcon; public int iIcon; public uint dwAttributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szDisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string szTypeName;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+    // The union's largest member is MOUSEINPUT (32 bytes on x64); padding keeps INPUT its native size.
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    private struct INPUT { [FieldOffset(0)] public uint type; [FieldOffset(8)] public KEYBDINPUT ki; }
+
+    private delegate bool EnumWindowsProc(IntPtr window, IntPtr parameter);
+    [DllImport("user32")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr parameter);
+    [DllImport("user32")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32")] private static extern bool IsIconic(IntPtr window);
+    [DllImport("user32")] private static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] private static extern IntPtr GetWindow(IntPtr window, int command);
+    [DllImport("user32", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr window, int index);
+    [DllImport("user32", EntryPoint = "GetClassLongPtrW")] private static extern IntPtr GetClassLongPtr(IntPtr window, int index);
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int GetWindowTextLength(IntPtr window);
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+    [DllImport("user32")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+    [DllImport("user32")] private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32")] private static extern uint SendInput(uint count, INPUT[] inputs, int size);
+    [DllImport("user32")] private static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("dwmapi")] private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+    [DllImport("shell32", CharSet = CharSet.Unicode)] private static extern IntPtr SHGetFileInfo(string path, uint attributes, ref SHFILEINFO info, uint size, uint flags);
+}

@@ -100,6 +100,8 @@ public partial class App : Application
         }
         SetCurrentProcessExplicitAppUserModelID("BrimDeck.Desktop");
         RecordCrashes();
+        // A run that ended while the notch taskbar hid Windows' taskbar brings it back first (ApplyTaskbar hides it again).
+        Step(WindowsTaskbar.Recover);
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BrimDeck");
         Store = new SettingsStore(folder); Settings = Store.Load();
         ReturnFromRule(); Profiles.Keep(Settings);
@@ -162,6 +164,7 @@ public partial class App : Application
         });
         _save.Tick += (_, _) => FlushSettings();
         Step(ApplyTray);
+        Step(ApplyTaskbar);
         Step(() =>
         {
             _settingsEvent = new EventWaitHandle(false, EventResetMode.AutoReset, eventName);
@@ -197,7 +200,7 @@ public partial class App : Application
         }
         _recordCrash = Write;
         DispatcherUnhandledException += (_, args) => { Write(args.Exception); args.Handled = !Exiting; };
-        AppDomain.CurrentDomain.UnhandledException += (_, args) => Write(args.ExceptionObject);
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => { Write(args.ExceptionObject); WindowsTaskbar.Restore(); };
         TaskScheduler.UnobservedTaskException += (_, args) => { Write(args.Exception); args.SetObserved(); };
     }
     // The user's own font goes in front of the interface's families (Fonts); false when it is the one already in use.
@@ -228,6 +231,17 @@ public partial class App : Application
         if (Settings.ShowTrayIcon && _tray is null) _tray = new TrayIcon(Deck, OpenSettings, ExitApplication, ToggleHidden, () => UserHidden, ToggleClickThrough, () => Settings.ClickThrough,
             () => Settings.Profiles.Count < 2 ? [] : Settings.Profiles.Select(profile => (Profiles.Name(profile), profile.Id == Settings.CurrentProfile, (Action)(() => ChooseProfile(profile.Id)))).ToList());
         else if (!Settings.ShowTrayIcon && _tray is not null) { _tray.Dispose(); _tray = null; }
+    }
+    // Shows or closes the notch taskbar to match the settings (DeckSettings.NotchTaskbar), and hides Windows' own taskbar while
+    // it is shown if the user asks for that. Closing it gives Windows' taskbar back (NotchTaskbar.Shutdown).
+    private NotchTaskbar? _notchTaskbar;
+    private void ApplyTaskbar()
+    {
+        if (Settings.NotchTaskbar && _notchTaskbar is null) { _notchTaskbar = new NotchTaskbar(this); _notchTaskbar.Show(); }
+        else if (!Settings.NotchTaskbar && _notchTaskbar is not null) { _notchTaskbar.Close(); _notchTaskbar = null; }
+        if (_notchTaskbar is null) return;
+        if (Settings.NotchTaskbarHidesWindowsTaskbar) WindowsTaskbar.Hide(); else WindowsTaskbar.Restore();
+        _notchTaskbar.ApplyTheme();
     }
     // The panel ends a collapsed preview when the pointer reaches it. The settings window clears its own preview state; the
     // panel is resumed either way, in case the two disagree (ResumeAfterPreview does nothing when no preview is on).
@@ -294,6 +308,7 @@ public partial class App : Application
         UseFont();
         ApplyHotkeys();
         ApplyTray();
+        ApplyTaskbar();
         UpdateDeviceDemand();
         // Statuses and notes are worded when the data is read, so a new language reads the data again.
         bool languageChanged = Loc.Normalize(settings.Language) != Loc.Language;
@@ -348,6 +363,7 @@ public partial class App : Application
         // Into or out of high contrast the theme itself has not changed, so the clock's gradient stays as the user left it.
         if (changed && systemChanged && !wasHigh && !PanelTheme.HighContrast && PanelThemes.CarryGradient(previous, PanelTheme.Current, Settings)) QueueSave();
         foreach (var deck in Decks.ToList()) if (changed || own.Contains(deck)) deck.ApplySettings();
+        if (changed) _notchTaskbar?.ApplyTheme();
         if (changed && !reload) _settingsWindow?.PanelThemeChanged();
     }
     // A theme with a night look changes look at its hours (PanelThemes.LookAt): the timer is set for the next change, and at
@@ -664,7 +680,7 @@ public partial class App : Application
     }
     protected override void OnExit(ExitEventArgs e)
     {
-        Exiting = true; Lifetime.Cancel(); _save.Stop(); _trim?.Stop(); _release?.Stop(); FinishWriting(); StopBackgroundUpdates(); DisplayPower.Uninstall(); Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemThemeChanged; _tray?.Dispose(); DisposeHotkeys(); WindowDrags?.Dispose(); _listener?.Unregister(null); _settingsEvent?.Dispose();
+        Exiting = true; _notchTaskbar?.Close(); _notchTaskbar = null; WindowsTaskbar.Restore(); Lifetime.Cancel(); _save.Stop(); _trim?.Stop(); _release?.Stop(); FinishWriting(); StopBackgroundUpdates(); DisplayPower.Uninstall(); Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemThemeChanged; _tray?.Dispose(); DisposeHotkeys(); WindowDrags?.Dispose(); _listener?.Unregister(null); _settingsEvent?.Dispose();
         ClipboardSync?.Dispose();
         if (Shelf is not null) { Shelf.Exit(); Shelf.Dispose(); }
         Media?.Dispose(); _restingMedia?.Dispose(); Monitor?.Dispose(); SensorGuard.Finish(); Devices?.Dispose(); DeviceReadStore.Finish(); Lyrics?.Dispose(); Prices?.Dispose(); _mutex?.Dispose(); base.OnExit(e);

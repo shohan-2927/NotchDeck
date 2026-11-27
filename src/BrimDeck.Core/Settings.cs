@@ -359,6 +359,13 @@ public sealed class DeckSettings
     // Off, the notification area has no BrimDeck icon. Starting BrimDeck again then shows the panels and the settings
     // (App.ShowFromRelaunch), and the settings window has its own exit button.
     public bool ShowTrayIcon { get; set; } = true;
+    // A taskbar drawn as a notch along the bottom edge of the primary screen (NotchTaskbar): Start, pinned and open apps, the
+    // song playing, the notification area, quick settings and the clock. Off by default. While it is on, Windows' own taskbar
+    // is hidden (NotchTaskbarHidesWindowsTaskbar); turning it off or quitting BrimDeck brings Windows' taskbar back.
+    public bool NotchTaskbar { get; set; }
+    public bool NotchTaskbarHidesWindowsTaskbar { get; set; } = true;
+    public bool NotchTaskbarShowsMusic { get; set; } = true;
+    public bool NotchTaskbarShowsSeconds { get; set; }
     public SettingsTheme Theme { get; set; } = SettingsTheme.System;
     // The panel's color theme (see PanelThemes): "system", "dark", "light", a built-in theme or a theme file's id.
     // The dark default is the original look. An id whose file is missing is kept and shown as the dark theme meanwhile.
